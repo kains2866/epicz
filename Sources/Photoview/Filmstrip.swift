@@ -168,6 +168,7 @@ final class FilmstripView: NSScrollView {
         if let centering, centering.isAnimating, centering.index == index,
            centerOffset(for: index) == centering.end { return }
         cancelCentering()
+        finishPendingScrollSettle()
         guard index >= 0, index < collectionView.numberOfItems(inSection: 0) else { return }
         isFastScrolling = false
         collectionView.layoutSubtreeIfNeeded()
@@ -198,7 +199,7 @@ final class FilmstripView: NSScrollView {
         guard let end = centerOffset(for: index) else { return }
         let start = contentView.bounds.minX
         guard abs(end - start) > 0.5 else { return }
-        isFastScrolling = false
+        finishPendingScrollSettle()
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             scrollClip(to: end)
         } else {
@@ -236,6 +237,16 @@ final class FilmstripView: NSScrollView {
         contentView.scroll(to: NSPoint(x: x, y: contentView.bounds.minY))
         reflectScrolledClipView(contentView)
         programmaticScroll = false
+    }
+
+    /// Programmatic navigation takes over from a physical scroll. Cancel the
+    /// old delayed callback, then deliver its visible-reload work immediately.
+    private func finishPendingScrollSettle() {
+        guard scrollSettleWork != nil || isFastScrolling else { return }
+        scrollSettleWork?.cancel()
+        scrollSettleWork = nil
+        isFastScrolling = false
+        onScrollSettled?()
     }
 
     /// 悬停在底部缩略图栏上滚动：一律只自由横向滚动缩略图条，不切换上方大图，点到某张时再切。
@@ -680,6 +691,15 @@ final class FilmstripScrollBar: NSView {
     private var hovering = false
     private var expanded = false
     @objc dynamic private var emphasis: CGFloat = 0 { didSet { needsDisplay = true } }
+    private struct MarkerCacheKey: Equatable {
+        let width: CGFloat
+        let travel: CGFloat
+        let knobWidth: CGFloat
+        let itemCount: Int
+        let groupStarts: [Int]
+    }
+    private var markerCacheKey: MarkerCacheKey?
+    private var markerCache: [CGFloat] = []
 
     override class func defaultAnimation(forKey key: NSAnimatablePropertyKey) -> Any? {
         key == #keyPath(emphasis) ? CABasicAnimation() : super.defaultAnimation(forKey: key)
@@ -768,8 +788,15 @@ final class FilmstripScrollBar: NSView {
         NSBezierPath(roundedRect: m.knob, xRadius: radius, yRadius: radius).fill()
         guard !timelineGroups.isEmpty else { return }
         NSColor.controlAccentColor.withAlphaComponent(0.8).setFill()
-        for group in timelineGroups {
-            guard let x = markerX(for: group.firstIndex, metrics: m) else { continue }
+        guard let collection = scrollView?.documentView as? FilmstripCollectionView else { return }
+        let key = MarkerCacheKey(width: bounds.width, travel: m.travel, knobWidth: m.knob.width,
+                                 itemCount: collection.numberOfItems(inSection: 0),
+                                 groupStarts: timelineGroups.map(\.firstIndex))
+        if markerCacheKey != key {
+            markerCacheKey = key
+            markerCache = timelineGroups.compactMap { markerX(for: $0.firstIndex, metrics: m) }
+        }
+        for x in markerCache {
             NSBezierPath(rect: NSRect(x: x - 0.5, y: 0, width: 1, height: bounds.height)).fill()
         }
     }

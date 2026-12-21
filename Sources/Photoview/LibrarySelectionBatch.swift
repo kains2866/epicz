@@ -73,8 +73,21 @@ final class LibrarySelectionBatch {
         if let sheet { sheet.sheetParent?.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
     }
 
+    func validate(_ item: LibraryImageItem, source: SystemLibraryProviding) async -> Bool {
+        do {
+            return try await requests.request { reply in
+                let work = source.validateGalleryItem(item) { reply(.success($0)) }
+                return { work?.cancel() }
+            }
+        } catch { return false }
+    }
+
     func run(_ operation: Operation, items: [LibraryImageItem], albumID: String? = nil,
              provider: LibraryDetailsProviding, progress: (Int) -> Void) async -> Result {
+        defer {
+            copyingNames = false
+            validatingHandoff = false
+        }
         if case .names = operation { copyingNames = true }
         var result = Result()
         for (index, item) in items.enumerated() {

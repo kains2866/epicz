@@ -23,6 +23,12 @@ public struct BackgroundBudget {
         pressure = value
     }
 
+    /// A critical hold has a deadline only after a normal edge.
+    public func recoveryDeadline(at time: Double) -> Double? {
+        guard pressure == .normal, critical, time < normalSince + 10 else { return nil }
+        return normalSince + 10
+    }
+
     public func delay(at time: Double, background: Bool = true, paused: Bool = false) -> Delay {
         if paused { return .hold }
         guard background else { return .run }

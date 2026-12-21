@@ -54,7 +54,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var picksStore: LibraryPicksStore
     private(set) var browsingPicks = LibraryPicksState()
     private var filterSelection = LibraryPickFilterSelection()
+    private var picksRevision = 0
     private var baseAssets: LibraryAssets?
+    private var dateTimelineGeneration = 0
+    private var dateTimelineWork: DispatchWorkItem?
     private var picksObserver: NSObjectProtocol?
     private(set) var lastWriteFailure: String?
     /// Production presents a sheet alert; tests inject a recorder instead of UI.
@@ -349,9 +352,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         view.needsLayout = true
     }
     private var membershipAlbums: [LibraryAlbum] = []
+    private var membershipMenuSignature: [String]?
+    private var membershipMenuLimited = false
     private var membershipSnapshotReady = false
     lazy var membershipCommands = LibraryMembershipCommands(provider: source.membershipProvider)
-    private var selection = LibraryFilmstripSelection()
+    private var selection = LibraryFilmstripSelection() {
+        didSet { selectionContainsOnlyPhotos = nil }
+    }
     private var scopeGeneration = 0
     private var selectionContainsOnlyPhotos: Bool?
     private(set) var filmstripMenuTarget: LibraryMenuTarget? {
@@ -373,6 +380,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
+    private var pageFadeValidation: DispatchWorkItem?
+    private var posterValidation: DispatchWorkItem?
+    private var posterValidationID: UUID?
     private var delayingPageNotice = false
     var request: Int32? { canvasRequest.token }
     private(set) var stopped = false
@@ -618,6 +628,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                                object: nil, queue: .main) { [weak self] notification in
             guard let self, let store = notification.object as? LibraryPicksStore,
                   store.libraryIdentifier == self.picksStore.libraryIdentifier else { return }
+            self.picksRevision &+= 1
             self.refreshBrowsingPicks()
             if store === self.picksStore { self.refreshPickViews() }
         }
@@ -1123,6 +1134,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !source.hasLimitedAccess, cleanupSnapshot?.canResume == true, !scopeLoadPending {
             // Revalidate the browser even during the five-minute resume window.
             // A change notification or explicit scope transition still discards it.
+            source.invalidateLoadCache()
             reload(preservingSearch: searchController.isMounted, preservingCleanup: true)
             return
         }
@@ -1150,6 +1162,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func revalidateSnapshot(changedIDs: Set<String>? = nil, preservingCleanup: Bool = false) {
+        source.invalidateLoadCache()
         if checkLiveEditor() { return }
         comparison?.view.isHidden = true
         validatingSelection = true
@@ -1169,6 +1182,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func refreshScope(restoring pause: (id: String, status: Status?)? = nil) {
         guard hasAccess() else { return }
+        source.invalidateLoadCache()
         if checkLiveEditor() { return }
         if searchController.isMounted || gallery.active {
             if let pause, let selected, selected.id == pause.id {
@@ -1573,7 +1587,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func populateMenu(_ available: [LibraryAlbum]) {
-        membershipAlbums = LibraryAlbum.disambiguate(available)
+        let nextAlbums = LibraryAlbum.disambiguate(available)
+        let signature = nextAlbums.map { album in
+            [album.id, album.title, album.displayTitle, album.parentIDs.joined(separator: "/"), String(album.membership.rawValue)]
+                .joined(separator: "\u{1f}")
+        }
+        let limited = source.hasLimitedAccess
+        if !nextAlbums.isEmpty, membershipMenuSignature == signature, membershipMenuLimited == limited {
+            membershipAlbums = nextAlbums
+            let selectedIndex = albumID.flatMap { id in nextAlbums.firstIndex { $0.id == id } }
+            albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
+            albums.toolTip = limited ? limitedAccessMessage : albums.titleOfSelectedItem
+            return
+        }
+        membershipMenuSignature = nextAlbums.isEmpty ? nil : signature
+        membershipMenuLimited = limited
+        membershipAlbums = nextAlbums
         let menu = NSMenu()
         menu.addItem(withTitle: L10n.t("photoLibrary.allPhotos", "所有照片"), action: nil, keyEquivalent: "")
         for album in membershipAlbums {
@@ -1588,18 +1617,37 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             settings.identifier = NSUserInterfaceItemIdentifier("library.settings")
         }
         albums.menu = menu
-        let selectedIndex = albumID.flatMap { id in available.firstIndex { $0.id == id } }
+        let selectedIndex = albumID.flatMap { id in nextAlbums.firstIndex { $0.id == id } }
         albums.selectItem(at: selectedIndex.map { $0 + 1 } ?? 0)
-        albums.toolTip = source.hasLimitedAccess ? limitedAccessMessage : albums.titleOfSelectedItem
+        albums.toolTip = limited ? limitedAccessMessage : albums.titleOfSelectedItem
     }
 
     private func updateDateTimeline(for snapshot: LibraryAssets?) {
+        dateTimelineGeneration &+= 1
+        let generation = dateTimelineGeneration
+        dateTimelineWork?.cancel()
+        dateTimelineWork = nil
         guard let snapshot else {
             thumbnails.updateDateGroups([])
             return
         }
-        let groups = snapshot.dateGroups(for: sort)
-        thumbnails.updateDateGroups(groups)
+        let dates = snapshot.dateValues(for: sort)
+        guard !dates.isEmpty else {
+            thumbnails.updateDateGroups([])
+            return
+        }
+        let sort = self.sort
+        let work = DispatchWorkItem { [weak self] in
+            guard self != nil else { return }
+            let groups = LibraryDateGrouping.groups(dates: dates, sort: sort)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.dateTimelineGeneration == generation else { return }
+                self.dateTimelineWork = nil
+                self.thumbnails.updateDateGroups(groups)
+            }
+        }
+        dateTimelineWork = work
+        DispatchQueue.global(qos: .userInitiated).async(execute: work)
     }
 
     private var notifiedLimitedAccess = false
@@ -1710,7 +1758,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         source.load(albumID: albumID, sort: sort) { [weak self] available, snapshot in
             guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
             self.showNameSortProgress(false)
-            self.scopeLoadPending = false
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
                 if let draft = self.editor, !draft.canContinue(with: nil) { self.dismissEdit() }
                 self.originals.cancel()
@@ -1733,35 +1780,61 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             self.populateMenu(available)
             self.baseAssets = snapshot
-            let visible = self.visible(from: snapshot)
-            let searchSnapshot: LibraryAssets?
-            if preservingSearch {
-                self.searchScopeGeneration &+= 1
-                let results = self.searchController.refreshScope(visible, scopeID: self.albumID ?? "",
-                                                                generation: self.searchScopeGeneration)
-                searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
-            } else {
-                searchSnapshot = nil
+            self.visibleAsync(from: snapshot) { [weak self] visible in
+                guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+                self.scopeLoadPending = false
+                let searchSnapshot: LibraryAssets?
+                if preservingSearch {
+                    self.searchScopeGeneration &+= 1
+                    let results = self.searchController.refreshScope(visible, scopeID: self.albumID ?? "",
+                                                                    generation: self.searchScopeGeneration)
+                    searchSnapshot = results.map { LibrarySearchFilter($0) as LibraryAssets }
+                } else {
+                    searchSnapshot = nil
+                }
+                if preservingCleanup, self.cleanupSnapshot?.source.count != (searchSnapshot ?? visible).count {
+                    self.closeReview()
+                }
+                if searchSnapshot != nil { self.rememberSearchScope(visible) }
+                self.searchRemembered?.assets = visible
+                if self.searchRestorePending {
+                    self.searchRestorePending = false
+                    self.restoreSearchScope(beforeIntegration: true)
+                }
+                self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
+                if self.source.hasLimitedAccess && !self.notifiedLimitedAccess && visible.count > 0 {
+                    self.flashBrowseHint(self.limitedAccessMessage, duration: 4)
+                }
+                self.notifiedLimitedAccess = self.source.hasLimitedAccess
+                if self.pendingScopeReload {
+                    self.pendingScopeReload = false
+                    self.reload(preservingSearch: preservingSearch)
+                } else if preservingSearch {
+                    self.searchController.submitDeferredQuery()
+                }
             }
-            if preservingCleanup, self.cleanupSnapshot?.source.count != (searchSnapshot ?? visible).count {
-                self.closeReview()
-            }
-            if searchSnapshot != nil { self.rememberSearchScope(visible) }
-            self.searchRemembered?.assets = visible
-            if self.searchRestorePending {
-                self.searchRestorePending = false
-                self.restoreSearchScope(beforeIntegration: true)
-            }
-            self.integrate(searchSnapshot ?? visible, refreshed: true, preservingSearch: preservingSearch)
-            if self.source.hasLimitedAccess && !self.notifiedLimitedAccess && visible.count > 0 {
-                self.flashBrowseHint(self.limitedAccessMessage, duration: 4)
-            }
-            self.notifiedLimitedAccess = self.source.hasLimitedAccess
-            if pendingScopeReload {
-                pendingScopeReload = false
-                self.reload(preservingSearch: preservingSearch)
-            } else if preservingSearch {
-                self.searchController.submitDeferredQuery()
+        }
+    }
+
+    private func visibleAsync(from base: LibraryAssets, completion: @escaping (LibraryAssets) -> Void) {
+        let filter = filterSelection.filter
+        guard filter.isActive else {
+            completion(base)
+            return
+        }
+        let revision = picksRevision
+        let generation = loadGeneration
+        let state = picksStore.state()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let visible = LibraryFilteredAssets(base: base, filter: filter, state: state) ?? base
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+                // Keep the same scope refresh alive when local picks change mid-scan.
+                guard self.picksRevision == revision, self.filterSelection.filter == filter else {
+                    self.visibleAsync(from: base, completion: completion)
+                    return
+                }
+                completion(visible)
             }
         }
     }
@@ -2054,14 +2127,41 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard mediaScopeReady else { return }
         let generation = canvasRequest.generation
         let size = CGSize(width: 1280, height: 1280)
+        var localPreview: CGImage?
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
-            if case let .image(image, final) = result, self.source.isCurrent(item) {
-                self.pendingSearchViewport = nil
-                self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
-                if !final { return }
+            // PhotoKit can deliver the local preview and .cloud before validation returns.
+            let image: CGImage?
+            let final: Bool
+            switch result {
+            case let .image(poster, complete):
+                image = poster
+                final = complete
+                localPreview = complete ? nil : poster
+            case .cloud, .failure:
+                image = localPreview
+                localPreview = nil
+                final = true
             }
-            self.canvasRequest.finish(generation)
+            self.posterValidation?.cancel()
+            let id = UUID()
+            self.posterValidationID = id
+            let apply: (Bool) -> Void = { [weak self] valid in
+                guard let self, self.posterValidationID == id else { return }
+                self.posterValidationID = nil
+                self.posterValidation = nil
+                guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady,
+                      self.selected == item, self.hasAccess(), valid else { return }
+                if let image {
+                    self.pendingSearchViewport = nil
+                    self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
+                    localPreview = nil
+                    if !final { return }
+                }
+                self.canvasRequest.finish(generation)
+            }
+            let work = self.source.validateCanvasItem(item, completion: apply)
+            if self.posterValidationID == id { self.posterValidation = work }
         }
         if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
     }
@@ -2479,12 +2579,17 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func endPageFade() {
+        pageFadeValidation?.cancel()
+        pageFadeValidation = nil
         pageFadeSource = nil
         delayingPageNotice = false
         canvas.endFade()
     }
 
     func cancelImage() {
+        posterValidationID = nil
+        posterValidation?.cancel()
+        posterValidation = nil
         eyeZoom.reset()
         let pending = canvasRequest.cancel()
         endPageFade()
@@ -2499,59 +2604,73 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
-        if let fadeFrom, paused == nil, source.isCurrent(fadeFrom.item) {
-            pageFadeSource = fadeFrom
-            canvas.holdPage(fadeFrom.frame)
-            delayingPageNotice = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
-                self.delayingPageNotice = false
-                if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
+        if let fadeFrom, paused == nil {
+            pageFadeValidation = source.validateCanvasItem(fadeFrom.item) { [weak self] valid in
+                guard let self else { return }
+                guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.hasAccess(), valid,
+                       self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
+                self.pageFadeValidation = nil
+                self.pageFadeSource = fadeFrom
+                self.canvas.holdPage(fadeFrom.frame)
+                self.delayingPageNotice = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
+                    self.delayingPageNotice = false
+                    if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
+                }
             }
         }
         show(paused ?? (network ? .downloading(0) : .loading))
         let member = preview.member
         let progress: (Double) -> Void = { [weak self] value in
             guard let self, self.canvasRequest.isCurrent(generation), network, self.hasAccess(),
-                  let next = self.status.advancingDownload(to: value) else { return }
-            self.show(next)
+                   let next = self.status.advancingDownload(to: value) else { return }
+            self.showDownloadProgress(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
             switch result {
             case let .image(image, final):
-                if final {
-                    self.canvasRequest.finish(generation)
-                    self.show(.ready)
-                }
                 let first = self.canvas.pixelSize == .zero
                 let outgoing = self.pageFadeSource
-                self.pageFadeSource = nil
-                // PhotoKit can stop returning the outgoing asset before its change reaches this window.
-                var fadeFrom: ZoomableImageView.FadeFrame?
-                if first, ZoomableImageView.fadeTransition, let outgoing, self.source.isCurrent(outgoing.item) {
-                    fadeFrom = outgoing.frame
+                let install: (Bool) -> Void = { [weak self] valid in
+                    guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
+                    self.pageFadeValidation = nil
+                    if final {
+                        self.canvasRequest.finish(generation)
+                        self.show(.ready)
+                    }
+                    self.pageFadeSource = nil
+                    if !valid { self.canvas.endFade(); self.delayingPageNotice = false }
+                    // PhotoKit can stop returning the outgoing asset before its change reaches this window.
+                    let fadeFrom = first && valid && ZoomableImageView.fadeTransition ? outgoing?.frame : nil
+                    if valid && outgoing != nil && !final {
+                        self.delayingPageNotice = true
+                        self.renderNotice()
+                    }
+                    self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
+                                    isNew: first, draft: !final, fadeFrom: fadeFrom)
+                    if first {
+                        if self.isPeeking { self.fitPeekWindow() }
+                        else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
+                        self.pendingZoom = nil
+                    }
+                    if let returning = self.returningViewport {
+                        self.returningViewport = nil
+                        if returning.item == item { self.canvas.applyViewState(returning.state.viewState) }
+                    }
+                    if let viewport = self.pendingSearchViewport, viewport.item == item {
+                        self.pendingSearchViewport = nil
+                        if viewport.member == member { self.canvas.applyImageViewport(viewport.state) }
+                    }
+                    if final { self.clipboard.scheduleAnalysis() }
                 }
-                if outgoing != nil && !final {
-                    self.delayingPageNotice = true
-                    self.renderNotice()
+                if let outgoing {
+                    self.pageFadeValidation?.cancel()
+                    self.pageFadeValidation = self.source.validateCanvasItem(outgoing.item, completion: install)
+                } else {
+                    install(true)
                 }
-                self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
-                                isNew: first, draft: !final, fadeFrom: fadeFrom)
-                if first {
-                    if self.isPeeking { self.fitPeekWindow() }
-                    else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
-                    self.pendingZoom = nil
-                }
-                if let returning = self.returningViewport {
-                    self.returningViewport = nil
-                    if returning.item == item { self.canvas.applyViewState(returning.state.viewState) }
-                }
-                if let viewport = self.pendingSearchViewport, viewport.item == item {
-                    self.pendingSearchViewport = nil
-                    if viewport.member == member { self.canvas.applyImageViewport(viewport.state) }
-                }
-                if final { self.clipboard.scheduleAnalysis() }
             case .cloud:
                 self.canvasRequest.finish(generation)
                 self.endPageFade()
@@ -2619,6 +2738,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         status = next
         updateSlideshow()
         renderNotice()
+    }
+
+    /// Download progress does not change command availability. Avoid rebuilding
+    /// the browse bar and repeating PhotoKit capability checks for every percent.
+    private func showDownloadProgress(_ next: Status) {
+        guard case let .downloading(percent) = next else {
+            show(next)
+            return
+        }
+        status = next
+        message.stringValue = L10n.f("photoLibrary.downloading", "正在下载… %d%%", percent)
+        button.title = L10n.t("alert.cancel", "取消")
+        button.isHidden = false
+        notice.isHidden = false
     }
 
     private func renderNotice() {
@@ -3564,9 +3697,23 @@ extension SystemPhotoLibraryViewController {
             if case .export = choice { SystemPhotoLibraryEditing.writes.enter() }
             Task { @MainActor [self] in
                 defer { if case .export = choice { SystemPhotoLibraryEditing.writes.leave() } }
-                let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
-                    self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
+                guard self.batch === operation else { return }
+                self.batchMessage = L10n.t("photoLibrary.batch.validating", "正在验证照片…")
+                self.show(self.status)
+                guard await self.validateBatchItems(items, operation: operation), self.batch === operation,
+                      !operation.flag.isSet, self.hasAccess(), self.selectionAvailable,
+                      self.albumID == currentAlbum else {
+                    if let copyToken { _ = self.clipboard.finishBatch(copyToken) }
+                    guard self.batch === operation else { return }
+                    self.cancelBatch()
+                    self.updateToolButtons()
                     self.show(self.status)
+                    return
+                }
+                let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
+                    guard self.batch === operation else { return }
+                    self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
+                    self.message.stringValue = self.batchMessage ?? ""
                 }
                 let copyOwnsBoard = copyToken.map(self.clipboard.finishBatch) ?? false
                 guard self.batch === operation else { return }
@@ -3606,6 +3753,14 @@ extension SystemPhotoLibraryViewController {
                 case .export: break
                 }
             }
+        }
+        return true
+    }
+
+    private func validateBatchItems(_ items: [LibraryImageItem], operation: LibrarySelectionBatch) async -> Bool {
+        for item in items {
+            guard batch === operation, !operation.flag.isSet, !Task.isCancelled, hasAccess(),
+                  await operation.validate(item, source: source) else { return false }
         }
         return true
     }

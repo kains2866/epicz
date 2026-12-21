@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-struct CleanupGridItem {
+struct CleanupGridItem: Equatable {
     let id: String
     let title: String
     let detail: String
@@ -11,7 +11,7 @@ struct CleanupGridItem {
     var suggestionReason: String?
 }
 
-struct CleanupGridGroup {
+struct CleanupGridGroup: Equatable {
     let id: String
     let title: String
     let items: [CleanupGridItem]
@@ -73,6 +73,11 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
 
     func show(_ groups: [CleanupGridGroup], selected: Set<String>, flat: Bool = false,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
+        if self.groups == groups, (flatItems != nil) == flat {
+            self.image = image
+            updateSelection(selected)
+            return
+        }
         let anchor = scrollAnchor()
         let previous = selectedGroups()
         restoring = true

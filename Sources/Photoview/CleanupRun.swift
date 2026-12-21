@@ -65,7 +65,13 @@ import PhotoKitProtocolCore
 @MainActor final class CleanupRun {
     let source: CleanupSource
     let namespace: String?
-    private let engine = CleanupVisualEngine()
+    private var engine: CleanupVisualEngine?
+    private var visualEngine: CleanupVisualEngine {
+        if let engine { return engine }
+        let engine = CleanupVisualEngine()
+        self.engine = engine
+        return engine
+    }
 #if DEBUG
     var debugEvent: ((String) -> Void)?
     var debugScaleFeatures: CleanupFeatures?
@@ -73,7 +79,7 @@ import PhotoKitProtocolCore
     private var committing = 0
     var debugPending: Int { pending.count + committing }
     var debugVisual: (features: Int, archiveBytes: Int64) {
-        (incrementalEngine ?? engine).diagnostics.withLock { $0 }
+        (incrementalEngine ?? engine)?.diagnostics.withLock { $0 } ?? (features: 0, archiveBytes: Int64(0))
     }
 #endif
     private(set) var session: CleanupScanSession
@@ -89,38 +95,62 @@ import PhotoKitProtocolCore
     private var pauseWaiters = [CheckedContinuation<Void, Never>]()
     var paused = false {
         didSet {
-            if paused { saveCompleted() } else { wake() }
+            if paused { saveCompleted() }
+            wake()
             updateActivity()
         }
     }
     private func wake() {
+        budgetTimer?.cancel()
+        budgetTimer = nil
         for waiter in pauseWaiters { waiter.resume() }
         pauseWaiters.removeAll(keepingCapacity: true)
     }
     private var activity: NSObjectProtocol?
     private var background = false
     private var backgroundBudget = BackgroundBudget()
+    private var budgetTimer: Task<Void, Never>?
+    var budgetNow: () -> Double = { ProcessInfo.processInfo.systemUptime }
     func setBackground(_ value: Bool) {
         guard background != value else { return }
         background = value
+        wake()
         updateActivity()
     }
 
     func receiveMemoryPressure(_ pressure: BackgroundBudget.Pressure) {
-        backgroundBudget.receive(pressure, at: ProcessInfo.processInfo.systemUptime)
+        backgroundBudget.receive(pressure, at: budgetNow())
         wake()
     }
 
     private func waitForBackgroundBudget() async -> Bool {
-        guard background else { return true }
-        while !Task.isCancelled {
-            let now = ProcessInfo.processInfo.systemUptime
-            switch backgroundBudget.delay(at: now, background: true, paused: paused) {
+        var throttleStart: Double?
+        while !Task.isCancelled && !stopped {
+            let now = budgetNow()
+            let deadline: Double?
+            switch backgroundBudget.delay(at: now, background: background, paused: paused) {
             case .run: return true
             case .slow(let milliseconds):
-                do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return false }
+                let start = throttleStart ?? now
+                throttleStart = start
+                let due = start + Double(milliseconds) / 1000
+                if now >= due { return true }
+                deadline = due
             case .hold:
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in pauseWaiters.append(continuation) }
+                throttleStart = nil
+                deadline = paused ? nil : backgroundBudget.recoveryDeadline(at: now)
+            }
+            // Only the serial scan consumer enters this gate. cancel(), pressure
+            // changes and handoff all disarm the same one-shot timer via wake().
+            await withCheckedContinuation { waiter in
+                pauseWaiters.append(waiter)
+                if let deadline {
+                    budgetTimer = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(deadline - now)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        self?.wake()
+                    }
+                }
             }
         }
         return false
@@ -268,6 +298,7 @@ import PhotoKitProtocolCore
                 restoring = false
                 finished = true
                 logProgress("finished")
+                engine = nil
                 update?(true)
             } else if !stopped {
                 stopped = true
@@ -514,11 +545,11 @@ import PhotoKitProtocolCore
             session.verify(id: target, digest: digest)
             photos[target]?.digest = digest
             capture?.entries[target]?.digest = digest
-            if let digest { await engine.markVerified(id: target, digest: digest) }
+            if let digest { await visualEngine.markVerified(id: target, digest: digest) }
             else { missing.insert(target) }
         }
         if let features {
-            let result = await engine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
+            let result = await visualEngine.insert(id: id, version: version, features: features, date: photo.date, pixels: photo.pixels,
                                             digest: photos[id]?.digest, favorite: photo.asset?.isFavorite ?? false,
                                             rating: photo.asset?.nativeRating ?? 0) { [weak self] id, size in
                 guard let self, await self.ready() else { return nil }
@@ -712,7 +743,8 @@ extension CleanupRun {
             let item = assets.item(at: position)
             guard item.id == positions[position] else { return nil }
             if item.isVideo { next.videoIDs.insert(prefix + item.id); continue }
-            guard let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
+            guard await waitForBackgroundBudget(), await ready(), activeLease === lease,
+                  let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
             let (photo, bucket) = describe(input)
             next.entries[photo.id] = .init(photo, asset: item, bucket: bucket, features: input.features)
             if input.cacheHit { reused += 1 }
@@ -733,7 +765,7 @@ extension CleanupRun {
         var after = await next.project()
         if !after.needsDigest.isEmpty {
             for id in after.needsDigest {
-                guard await ready(), activeLease === lease, let photo = after.photos[id],
+                guard await waitForBackgroundBudget(), await ready(), activeLease === lease, let photo = after.photos[id],
                       let asset = photo.asset, let provider = source.provider else { return nil }
                 let cacheID = "sha256:" + id
                 if let data = await load(id: cacheID, version: photo.key.version, lease: lease), data.count == 64,

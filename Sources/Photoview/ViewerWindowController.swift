@@ -171,7 +171,13 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
 
     var makeSystemLibrarySource: () -> SystemLibraryProviding = { SystemPhotoLibrarySource() }
 
-    private var sourceRevision = 0
+    private var folderPreparation: DispatchWorkItem?
+    private var sourceRevision = 0 {
+        didSet {
+            folderPreparation?.cancel()
+            folderPreparation = nil
+        }
+    }
     private weak var sourcePanel: NSOpenPanel?
     private weak var packagePromptPanel: NSOpenPanel?
     private var promptedPackage: URL?
@@ -229,19 +235,37 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
         sourceRevision += 1
         guard !urls.contains(where: Self.isPhotosPackage) else { explainLibraryPackage(); return }
         if reveal, let viewerVC { viewerVC.show(photo: first); return }
-        var prepared: FolderModel?
-        if libraryVC?.gallery.active == true {
+        if let libraryVC, let panel = libraryVC.gallery.panel {
+            let revision = sourceRevision
             let explicit = multiple ? Set(urls.map(\.standardizedFileURL)) : []
-            prepared = ViewerViewController.prepareFolder(first, preferring: explicit)
-            guard prepared != nil else { NSSound.beep(); return }
+            let work = DispatchWorkItem { [weak self, weak libraryVC, weak panel] in
+                let prepared = ViewerViewController.prepareFolder(first, preferring: explicit)
+                DispatchQueue.main.async {
+                    guard let self, self.sourceRevision == revision, let libraryVC, self.libraryVC === libraryVC,
+                          let panel, libraryVC.gallery.panel === panel, !libraryVC.isEditingLibraryPhoto else {
+                        prepared?.closePhotoSearchIndexSource()
+                        return
+                    }
+                    self.folderPreparation = nil
+                    guard let prepared else { NSSound.beep(); return }
+                    self.installFolder(urls, multiple: multiple, prepared: prepared)
+                }
+            }
+            folderPreparation = work
+            DispatchQueue.global(qos: .userInitiated).async(execute: work)
+            return
         }
+        installFolder(urls, multiple: multiple, prepared: nil)
+    }
+
+    private func installFolder(_ urls: [URL], multiple: Bool, prepared: FolderModel?) {
         let viewer = viewerVC ?? ViewerViewController()
         if viewerVC == nil {
             libraryVC?.stop()
             display(viewer)
         }
         if multiple { viewer.open(urls: urls, prepared: prepared) }
-        else { viewer.open(url: first, prepared: prepared) }
+        else if let first = urls.first { viewer.open(url: first, prepared: prepared) }
     }
 
     func open(_ url: URL) { openFolder([url]) }

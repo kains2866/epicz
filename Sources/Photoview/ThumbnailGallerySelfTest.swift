@@ -171,7 +171,9 @@ enum ThumbnailGallerySelfTest {
         let unsubscribe = pool.request(.init(index: 0, pixels: 512)) { _ in callbacks += 1 }
         subscriptions[0]()
         check(source.requests.count == active && source.cancelled.isEmpty, "shared request remains subscribed")
+        pool.preload([], edge: 512, fill: false, focus: 99)
         first?.finish(.cloud)
+        check(source.requests.last?.asset == "99", "a newly focused queued item gets the next available slot")
         first?.finish(.failure)
         unsubscribe()
         check(callbacks == 1 && source.requests.count == active + 1, "single completion and slot release")
@@ -224,6 +226,24 @@ enum ThumbnailGallerySelfTest {
         guard let image = NSImage(contentsOf: fixtures.appendingPathComponent("LIVE_0001.jpg"))?
             .cgImage(forProposedRect: nil, context: nil, hints: nil) else { check(false, "preview fixture"); return }
         let source = SynchronousThumbnailLibrary(), assets = FakeAssets(count: 2)
+        let warmSource = FakeLibrary()
+        let warmPool = ThumbnailGalleryRequests(.photos(assets, warmSource, .init()))
+        warmPool.preload([0, 1], edge: 128, fill: true, focus: 0)
+        let warmKey = ThumbnailGalleryRequests.Key(index: 0, pixels: 192)
+        var hits = 0
+        _ = warmPool.request(warmKey) { if case .image(_, final: true) = $0 { hits += 1 } }
+        warmSource.requests.first?.finish(.image(image, final: true))
+        _ = warmPool.request(warmKey) { if case .image(_, final: true) = $0 { hits += 1 } }
+        check(hits == 2 && warmSource.requests.filter { $0.asset == "0" }.count == 1,
+              "visible cells join pending preloads and reuse a completed preview")
+        warmSource.staleAssetIDs.insert("0")
+        var invalidated = false
+        _ = warmPool.request(warmKey) { if case .invalidated = $0 { invalidated = true } }
+        check(invalidated, "a cached preview still requires current asset identity")
+        warmSource.requests.last?.finish(.cloud)
+        _ = warmPool.request(.init(index: 1, pixels: 192)) { _ in }
+        check(warmSource.requests.filter { $0.asset == "1" }.count == 2, "speculative failures do not poison visible requests")
+        warmPool.cancelAll()
         let snapshot = GallerySnapshot.photos(assets, source, .init())
         let pool = ThumbnailGalleryRequests(snapshot)
         let tile = ThumbnailGalleryItem(), twin = ThumbnailGalleryItem()
@@ -389,6 +409,49 @@ enum ThumbnailGallerySelfTest {
         // The fixture clicks adjacent cells even if a previous run ended at maximum zoom.
         GalleryPreferences.size = 0.25
         GalleryPreferences.fill = false
+        let scrolling = FakeLibrary()
+        let catalog = FakeAssets(count: 41_153)
+        let viewport = ThumbnailGalleryView(snapshot: .photos(catalog, scrolling, .init()),
+                                            selection: .init(current: 63, selected: []), offset: nil)
+        let controller = NSViewController()
+        controller.view = viewport
+        let testWindow = host(controller)
+        await waitForCells(viewport)
+        for index in stride(from: 1000, through: 8000, by: 1000) {
+            viewport.soakScroll(index)
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        check(scrolling.requests.contains { (Int($0.asset) ?? 0) > 900 }, "continuous scrolling starts previews before settling")
+        viewport.soakScroll(40_000)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let visible = Set(viewport.visibleIndices)
+        let live = scrolling.requests.filter { !scrolling.cancelled.contains($0.token) }
+        check(!live.isEmpty && live.allSatisfy { visible.contains(Int($0.asset) ?? -1) }, "jump prioritizes the landing viewport")
+        var cursor = 0
+        while cursor < scrolling.requests.count && cursor < 500 {
+            scrolling.requests[cursor].finish(.cloud)
+            cursor += 1
+        }
+        check(scrolling.requests.contains { (Int($0.asset) ?? 0) > (visible.max() ?? Int.max) }, "preload beyond the last visible row")
+        let turn = scrolling.requests.count
+        viewport.soakScroll(24_000)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let upper = viewport.visibleIndices.min() ?? 0
+        while cursor < scrolling.requests.count && cursor < 500 {
+            scrolling.requests[cursor].finish(.cloud)
+            cursor += 1
+        }
+        check(scrolling.requests.dropFirst(turn).contains { (Int($0.asset) ?? Int.max) < upper }, "upward scroll preloads the preceding rows")
+        check(catalog.reads < 2000 && scrolling.requests.allSatisfy { !$0.network }, "bounded local gallery reads")
+        let landing = viewport.offset
+        let landingItems = Set(viewport.visibleIndices)
+        GalleryPreferences.fill = true
+        SettingsWindowController.notify(.gallery)
+        check(viewport.offset == landing && Set(viewport.visibleIndices) == landingItems, "fill keeps the scrolled viewport away from selection")
+        GalleryPreferences.fill = false
+        SettingsWindowController.notify(.gallery)
+        viewport.suspend()
+        testWindow.orderOut(nil)
         let folder = ViewerViewController()
         let window = host(folder)
         window.appearance = NSAppearance(named: .aqua)
@@ -868,6 +931,21 @@ enum ThumbnailGallerySelfTest {
         source.permission = .denied
         source.changed?()
         check(!photos.gallery.active, "permission loss clears gallery")
+
+        let replacementSource = FakeLibrary()
+        let replacement = SystemPhotoLibraryViewController(source: replacementSource)
+        owner.contentViewController = replacement
+        replacementSource.loads.last?.finish([], FakeAssets(count: 3))
+        replacement.toggleThumbnailGallery(nil)
+        let files = ["Mark-1.jpg", "Mark-2.jpg"].map { markDir.appendingPathComponent($0) }
+        owner.open(urls: files)
+        check(owner.contentViewController === replacement && replacement.gallery.active,
+              "the library stays visible while the folder is prepared asynchronously")
+        for _ in 0..<200 where owner.contentViewController === replacement {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let opened = owner.contentViewController as? ViewerViewController
+        check(Set(opened?.actionURLs ?? []) == Set(files), "opening a folder from Photos preserves multiple selections")
     }
 }
 #endif

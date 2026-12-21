@@ -140,19 +140,28 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         tile.photo.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
     }
 
+    func setFill(_ fill: Bool) {
+        latestSize.fill = fill
+        tile.photo.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+
+    static func targetPixels(edge: CGFloat, fill: Bool, dimensions: CGSize) -> CGFloat {
+        let short = min(dimensions.width, dimensions.height), long = max(dimensions.width, dimensions.height)
+        let ratio = fill && short > 0 && long.isFinite ? long / short : 1
+        return min(ExtDiskCache.maxPreviewEdge, ceil(edge * ratio))
+    }
+
     func load(using pool: ThumbnailGalleryRequests, edge: CGFloat, fill: Bool, force: Bool = false) {
         guard position >= 0, edge.isFinite, edge > 0 else { return }
         latestSize = (edge, fill)
         guard force || retryPreview == nil else { return }
-        let short = min(dimensions.width, dimensions.height), long = max(dimensions.width, dimensions.height)
-        let ratio = fill && short > 0 && long.isFinite ? long / short : 1
-        let pixels = min(ExtDiskCache.maxPreviewEdge, ceil(edge * ratio))
+        let pixels = Self.targetPixels(edge: edge, fill: fill, dimensions: dimensions)
         guard force || pixels > requested else { return }
         requested = pixels
         unsubscribe?()
         let token = UUID()
         binding = token
-        showLoading()
+        if force { showLoading() }
         unsubscribe = pool.request(.init(index: position, pixels: pixels), force: force) { [weak self, weak pool] result in
             guard let self, self.binding == token else { return }
             switch result {
@@ -166,7 +175,11 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
                 self.tile.photo.contents = nil
                 self.status("exclamationmark.triangle", L10n.t("gallery.previewFailed", "无法载入预览。"))
                 return
-            case .cloud, .failure:
+            case .cloud, .failure, .timedOut:
+                if case .timedOut = result {
+                    self.image = nil
+                    self.tile.photo.contents = nil
+                }
                 // Invalidate any queued fill upgrade and tie the action to this exact failure.
                 let failure = UUID()
                 self.binding = failure

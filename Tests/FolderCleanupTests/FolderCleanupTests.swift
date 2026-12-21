@@ -29,6 +29,19 @@ final class FolderCleanupTests: XCTestCase {
         .init(directory: root, generation: 1, visible: urls, known: urls, picked: picked)
     }
 
+    @MainActor func testInfoRequestSlotCancelsProviderAndRejectsLateResult() {
+        let slot = InfoRequestSlot()
+        let ticket = slot.begin()
+        var cancelled = false
+        slot.onCancel({ cancelled = true }, for: ticket)
+
+        slot.invalidate()
+
+        XCTAssertTrue(cancelled)
+        XCTAssertFalse(slot.finish(ticket))
+        XCTAssertFalse(slot.isPending)
+    }
+
     @MainActor func testCloseBeforeFirstBatchReusesCompletedPhotosAndChecksReplacements() async throws {
         let originals = try [photo("a"), photo("b"), photo("c")]
         let folder = FolderModel()
@@ -126,6 +139,36 @@ final class FolderCleanupTests: XCTestCase {
             XCTAssertTrue(Marks.set(false, for: url))
             XCTAssertEqual(Marks.readTags(url), otherTags)
         }
+    }
+
+    func testFolderCountsAndBatchRatingMetadataKeepProjectionResults() throws {
+        let marked = try photo("marked")
+        let plain = try photo("plain")
+        XCTAssertTrue(Marks.writeTags(["epicz"], to: marked))
+
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        XCTAssertEqual(folder.markedCount, 1)
+        XCTAssertEqual(folder.matchingCount, folder.allItems.count)
+
+        _ = folder.setMarkedOnly(true)
+        XCTAssertEqual(folder.items.map(\.url), [marked])
+        XCTAssertEqual(folder.matchingCount, 1)
+
+        let changed = folder.applyRatingMetadata([
+            (url: marked, rating: 4, label: .red),
+            (url: plain, rating: 2, label: .blue)
+        ])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(folder.markedCount, 1)
+        XCTAssertEqual(folder.matchingCount, 1)
+        XCTAssertEqual(folder.current?.rating, 4)
+        XCTAssertTrue(folder.current?.tagColors.contains(.red) == true)
+
+        _ = folder.setMarkedOnly(false)
+        XCTAssertEqual(folder.matchingCount, 2)
+        XCTAssertEqual(folder.allItems.first(where: { $0.url == plain })?.rating, 2)
+        XCTAssertTrue(folder.allItems.first(where: { $0.url == plain })?.tagColors.contains(.blue) == true)
     }
 
     func testIndependentRulesAndSelection() throws {

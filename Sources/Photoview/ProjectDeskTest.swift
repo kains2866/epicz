@@ -27,6 +27,33 @@ enum ProjectDeskTest {
                 if index == 2 { guard Rating.write(4, to: url) else { throw Failure("fixture rating") } }
             }
             let photos = try DeskPhoto.scan(project.folder)
+            if ProcessInfo.processInfo.environment["EPICZ_DESK_SCALE"] == "1" {
+                let sample = try Data(contentsOf: photos[0].url)
+                let scale = root.appendingPathComponent("scale", isDirectory: true)
+                try fm.createDirectory(at: scale, withIntermediateDirectories: false)
+                for i in 0..<10_000 { try sample.write(to: scale.appendingPathComponent("p\(i).jpg")) }
+                var cancellations = 0
+                for pass in 0..<10 {
+                    let result = try await Task.detached {
+                        var listings = 0
+                        let start = ContinuousClock.now
+                        let rows = try DeskPhoto.scan(scale) { url, keys in
+                            listings += 1
+                            guard keys.contains(.isRegularFileKey) else { throw Failure("missing file type prefetch") }
+                            let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)
+                            if pass < 9 { withUnsafeCurrentTask { $0?.cancel() } }
+                            return files
+                        }
+                        print("S4 files=\(rows.count) listings=\(listings) elapsed=\(start.duration(to: .now))")
+                        return rows.count == 10_000 && listings == 1
+                    }.result
+                    do {
+                        guard try result.get(), pass == 9 else { throw Failure("unexpected project scan") }
+                    } catch is CancellationError { cancellations += 1 }
+                }
+                guard cancellations == 9 else { throw Failure("project cancellation count") }
+                print("S4 cancelled=\(cancellations)")
+            }
             guard photos.count == 12, photos.filter({ $0.stars == 4 }).count == 1 else { throw Failure("rating scan") }
             let urls = photos.map(\.url)
             var selection = DeskSelection(selected: [urls[1], urls[4], urls[8]], focus: urls[4])

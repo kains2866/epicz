@@ -113,6 +113,8 @@ enum SystemPhotoLibraryVideoSelfTest {
         }
         do {
             let url = fixtures.appendingPathComponent("slow.mov")
+            check(Video.poster(url, maxPixel: 192, isCancelled: { true }) == nil,
+                  "a cancelled poster request exits before starting frame generation")
             let result = Video.blockingMeta(url, timeout: 0.01) { _ in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 return Video.Meta(size: CGSize(width: 640, height: 480), duration: 1, playable: true)
@@ -176,7 +178,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                 guard NSEvent.pressedMouseButtons == 0,
                       let bar = viewer.canvas.superview?.subviews.compactMap({ $0 as? VideoBar }).first else { return false }
                 let frame = bar.convert(bar.bounds, to: viewer.view)
-                viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: frame.midY))
+                viewer.moveBrowsePointer(to: CGPoint(x: frame.midX, y: frame.midY), buttons: 0)
                 viewer.view.layoutSubtreeIfNeeded()
                 return !bar.isHiddenOrHasHiddenAncestor && bar.alphaValue > 0.99 && frame == bar.convert(bar.bounds, to: viewer.view)
             }
@@ -298,7 +300,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                 provider.mainRequest?.finish(.image(poster, final: true))
                 check(find(VideoBar.self, in: library.view) == nil, "the Photos poster starts with its transport hidden")
                 library.view.layoutSubtreeIfNeeded()
-                library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY), buttons: 0)
                 let paging = find(ToolbarButton.self, in: library.view, where: { $0.action == #selector(library.navigateForward(_:)) })
                 check(paging?.isHiddenOrHasHiddenAncestor == false && paging?.isEnabled == true,
                       "Photos video poster can page to the next asset")
@@ -328,7 +330,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                     }
                     check(clickPlay(bar), "Photos Play is reachable from the poster or finished frame")
                     if let paging {
-                        library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY))
+                        library.moveBrowsePointer(to: CGPoint(x: library.view.bounds.maxX - 4, y: library.view.bounds.midY), buttons: 0)
                         _ = paging.sendAction(paging.action, to: paging.target)
                         check(paging.isHiddenOrHasHiddenAncestor && !paging.isEnabled && library.displayedAsset?.id == clip.id,
                               "video preparation and playback disable browse paging controls")
@@ -544,6 +546,16 @@ enum SystemPhotoLibraryVideoSelfTest {
         latestPoster()?.finish(.image(poster, final: true))
         check(canvas.debugImage == nil, "a video poster cannot paint after its asset becomes inaccessible before the observer")
         source.staleAssetIDs.removeAll()
+        var stalePoster: ((Bool) -> Void)?
+        let obsolete = DispatchWorkItem {}
+        source.galleryValidator = { _, reply in stalePoster = reply; return obsolete }
+        latestPoster()?.finish(.image(poster, final: true))
+        source.galleryValidator = nil
+        source.staleAssetIDs.insert(clip.id)
+        latestPoster()?.finish(.image(poster, final: true))
+        stalePoster?(true)
+        check(obsolete.isCancelled && canvas.debugImage == nil, "a superseded poster validation cannot publish late pixels")
+        source.staleAssetIDs.removeAll()
         check(source.requests.filter { $0.asset == clip.id }.allSatisfy { !$0.network }, "neither a poster nor a filmstrip starts a video download")
         check(canvas.menu?.items.count == 1 && canvas.menu?.items.first.map { LibraryContextTarget.command(playAction, in: $0) } == true, "video context offers only playback")
         check(playCommand != nil && button("video.play") != nil, "video exposes matching menu and transport playback actions")
@@ -552,7 +564,14 @@ enum SystemPhotoLibraryVideoSelfTest {
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 window.makeFirstResponder(canvas)
-                latestPoster()?.finish(.image(poster, final: true))
+                var validatePreview: ((Bool) -> Void)?
+                source.galleryValidator = { _, reply in validatePreview = reply; return DispatchWorkItem {} }
+                latestPoster()?.finish(.image(poster, final: false))
+                latestPoster()?.finish(.cloud)
+                check(canvas.debugImage == nil, "cloud poster waits for asset validation")
+                validatePreview?(true)
+                source.galleryValidator = nil
+                check(canvas.debugImage != nil, "cloud-only video keeps its verified local preview")
                 let stillOnly = [#selector(viewer.copyImage(_:)), #selector(viewer.copyAllText(_:)),
                                  #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleLUTPanel(_:)),
                                  #selector(viewer.exportAs(_:)), #selector(viewer.revealInFinder(_:)),
@@ -697,7 +716,7 @@ enum SystemPhotoLibraryVideoSelfTest {
                 retry.finish(.item(AVPlayerItem(url: file)))
                 check(player() == nil, "an item delivered after cancellation cannot play")
 
-                viewer.moveBrowsePointer(to: canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: root))
+                viewer.moveBrowsePointer(to: canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: root), buttons: 0)
                 check(transport.isHidden, "the ordinary poster transport stays hidden at the center of the canvas")
                 let count = source.videoRequests.count
                 press(36, "\r")

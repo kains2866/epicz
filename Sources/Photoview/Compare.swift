@@ -9,10 +9,21 @@ final class ComparePane: NSView {
     var url: URL?
     var loadID = UUID()
     var loadError: String?
+    var previewOperation: Operation?
+    var detailOperation: Operation?
     /// 按住 ⌥ 单独调过：相对大家共用的缩放和位置差多少，之后一起动时保持这个差
     var zoomRatio: CGFloat = 1
     var centerDelta: CGPoint = .zero
     var isAdjusted: Bool { abs(zoomRatio - 1) > 0.001 || abs(centerDelta.x) > 0.0005 || abs(centerDelta.y) > 0.0005 }
+
+    func cancelPendingLoads() {
+        previewOperation?.cancel()
+        previewOperation = nil
+        detailOperation?.cancel()
+        detailOperation = nil
+    }
+
+    deinit { cancelPendingLoads() }
 
     func resetAdjustment() {
         zoomRatio = 1
@@ -198,7 +209,11 @@ final class CompareView: NSView {
     }
 
     func setPaneCount(_ n: Int) {
-        while panes.count > n { panes.removeLast().removeFromSuperview() }
+        while panes.count > n {
+            let pane = panes.removeLast()
+            pane.cancelPendingLoads()
+            pane.removeFromSuperview()
+        }
         while panes.count < n {
             let p = ComparePane()
             addSubview(p)
@@ -210,7 +225,9 @@ final class CompareView: NSView {
     /// 移出指定那一格，其余格子保留已解码图像和各自缩放偏差
     func removePane(at index: Int) {
         guard panes.indices.contains(index) else { return }
-        panes.remove(at: index).removeFromSuperview()
+        let pane = panes.remove(at: index)
+        pane.cancelPendingLoads()
+        pane.removeFromSuperview()
         needsLayout = true
     }
 

@@ -338,7 +338,12 @@ enum ImageExporter {
         do {
             guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA)) == 0, fsync(output) == 0 else { throw posixError(at: url) }
             try validate()
-            guard rename(temporary.path, url.path) == 0 else { throw posixError(at: url) }
+            let directoryURL = url.deletingLastPathComponent()
+            let directory = open(directoryURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard directory >= 0 else { throw posixError(at: directoryURL) }
+            defer { close(directory) }
+            guard renameatx_np(directory, temporary.lastPathComponent, directory, url.lastPathComponent,
+                               UInt32(RENAME_EXCL)) == 0 else { throw posixError(at: url) }
         } catch {
             var written = stat(), entry = stat()
             if fstat(output, &written) == 0, lstat(temporary.path, &entry) == 0, sameFile(written, entry) { unlink(temporary.path) }

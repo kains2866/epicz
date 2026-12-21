@@ -146,7 +146,14 @@ final class ImageLoader {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         if !CleanupUnit.isRaw(url) {
             if Volumes.isSlowStorage(url) {
-                if let data = DiskIO.readFileData(url, maxBytes: 64 << 20), data.count < (64 << 20) {
+                // Avoid reading a 64 MiB prefix when the complete file cannot
+                // use the in-memory ImageIO path anyway. The size check uses
+                // metadata only, so large RAW/video files fall through before
+                // allocating the prefix buffer.
+                let limit = 64 << 20
+                let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                if size.map({ $0 < limit }) == true,
+                   let data = DiskIO.readFileData(url, maxBytes: limit) {
                     return CGImageSourceCreateWithData(data as CFData, options)
                 }
             } else if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 64 << 20,
@@ -615,11 +622,13 @@ final class ImageLoader {
         return hit.image
     }
 
-    func thumb(for url: URL, targetPixel: CGFloat? = nil, stamp: FolderWatcher.Stamp? = nil) -> CGImage? {
+    func thumb(for url: URL, targetPixel: CGFloat? = nil, stamp: FolderWatcher.Stamp? = nil,
+               isCancelled: () -> Bool = { false }) -> CGImage? {
         #if DEBUG
         countDecode(1); defer { countDecode(-1) }
         #endif
         let px = targetPixel ?? FilmstripView.thumbPixel
+        guard !isCancelled() else { return nil }
         if let hit = cachedThumb(for: url, stamp: stamp, minimum: px) { return hit }
         let generation = cacheGeneration
         return autoreleasepool {
@@ -627,6 +636,7 @@ final class ImageLoader {
             let version = slow ? ExtDiskCache.shared.sourceVersion(for: url, stamp: stamp) : nil
             if let version,
                let disk = ExtDiskCache.shared.load(for: version, kind: .thumb, minLongEdge: px) {
+                guard !isCancelled() else { return nil }
                 publishInfo(disk.info, for: url, generation: generation)
                 publish(CGBox(image: disk.image, px: 0, thumbnailStamp: stamp, original: disk.info.pixelSize),
                         for: url, to: thumbCache, generation: generation)
@@ -635,7 +645,7 @@ final class ImageLoader {
             var decoded: CGImage?
             var meta: ImageInfo? = cachedInfo(for: url)
             if Video.isVideo(url) {
-                decoded = Video.poster(url, maxPixel: px)
+                decoded = Video.poster(url, maxPixel: px, isCancelled: isCancelled)
             } else if CleanupUnit.isRaw(url) {
                 decoded = Self.rawEmbeddedPreview(url: url, maxPixel: px)
                     ?? Self.renderThumbnail(url: url, maxPixel: px, allowEmbedded: px <= 160 || slow)
@@ -675,11 +685,12 @@ final class ImageLoader {
                     }
                 }
             }
-            guard let img = decoded else { return nil }
+            guard !isCancelled(), let img = decoded else { return nil }
             let finalMeta = meta ?? cachedInfo(for: url) ?? info(for: url)
             if let version, let finalMeta, !finalMeta.isAnimated {
                 ExtDiskCache.shared.store(img, origSize: finalMeta.pixelSize, for: version, kind: .thumb)
             }
+            guard !isCancelled() else { return nil }
             publish(CGBox(image: img, px: px, thumbnailStamp: stamp, original: finalMeta?.pixelSize),
                     for: url, to: thumbCache, generation: generation)
             return img

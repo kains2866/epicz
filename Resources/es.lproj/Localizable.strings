@@ -1998,6 +1998,8 @@ Arrastra una carpeta o imagen para abrir";
 "photoLibrary.delete.changed" = "La selección ha cambiado o alguna foto ya no está disponible. Revisa la selección e inténtalo de nuevo.";
 "photoLibrary.delete.unsupported" = "Fotos no puede eliminar al menos una de estas fotos. Revisa la selección e inténtalo de nuevo.";
 "photoLibrary.delete.failed" = "Fotos no ha podido completar la eliminación. Inténtalo de nuevo o revisa la selección en Fotos.";
+"photoLibrary.batch.validating" = "Verificando fotos…";
+"live.native" = "Compartir Live Photo…";
 "live.share" = "Compartir Live Photo completa…";
 "live.files" = "Compartir dos archivos…";
 "live.disclosure" = "La foto y el vídeo pueden incluir ubicación, otros metadatos y sonido. El destinatario podría ver dos archivos separados.";

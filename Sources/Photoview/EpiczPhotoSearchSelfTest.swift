@@ -21,6 +21,25 @@ enum EpiczPhotoSearchSelfTest {
             print("PHOTOSEARCH \(condition ? "ok" : "FAIL") \(message)")
         }
 
+        if ProcessInfo.processInfo.environment["EPICZ_SEARCH_SCALE"] == "1" {
+            let model = FolderModel()
+            let urls = (0..<50_000).map { URL(fileURLWithPath: "/synthetic/\($0).jpg", isDirectory: false) }
+            model.seedSearchBenchmark(urls)
+            let id = UUID()
+            var hits = [URL](), times = [Double]()
+            for batch in (0..<40).reversed() {
+                let added = (0..<1000).map { urls[$0 * 50 + batch] }
+                let prior = hits.count
+                hits += added
+                let start = ProcessInfo.processInfo.systemUptime
+                model.applySearchPublication(hits, delta: (id, prior, added), keeping: urls[39])
+                times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                check(model.current?.url == urls[39] && model.count == hits.count, "ordered search batch \(batch)")
+            }
+            let expected = urls.enumerated().filter { $0.offset % 50 < 40 }.map(\.element)
+            check(model.items.map(\.url) == expected, "50k out-of-order projection")
+            print("S3 model batches=40 firstMS=\(times[0]) p95MS=\(times.sorted()[37])")
+        }
         let supportedLanguages = ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "fr-FR"]
         let chinesePreferences = [
             ("zh-Hant-TW", "zh-Hant"), ("zh-Hant-HK", "zh-Hant"), ("zh-TW", "zh-Hant"),

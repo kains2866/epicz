@@ -459,7 +459,10 @@ enum SystemPhotoLibrarySelfTest {
             let reader = folder.loadPanelInfo
             defer { folder.loadPanelInfo = reader }
             var reads: [ExifReader.PanelCompletion] = []
-            folder.loadPanelInfo = { _, finish in reads.append(finish) }
+            folder.loadPanelInfo = { _, finish in
+                reads.append(finish)
+                return {}
+            }
             if !folder.exifPanel.isHidden { folder.toggleInfoPanel(nil) }
             for order in [[0, 1], [1, 0]] {
                 reads.removeAll()
@@ -1454,6 +1457,14 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     var failAllWrites = false
     var recordedWriteFailures = false
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
+    private(set) var loadInvalidations = 0
+    func invalidateLoadCache() { loadInvalidations += 1 }
+    var galleryValidator: ((LibraryImageItem, @escaping (Bool) -> Void) -> DispatchWorkItem?)?
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        if let galleryValidator { return galleryValidator(item, completion) }
+        completion(isCurrent(item))
+        return nil
+    }
 
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) { authorizations += 1 }
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {

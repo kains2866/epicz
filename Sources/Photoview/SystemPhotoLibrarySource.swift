@@ -66,15 +66,15 @@ enum LibraryDateGrouping {
     }
 
     static func groups(count: Int, sort: LibrarySortOrder, calendar: Calendar = .current,
-                      locale: Locale = .current, dateAt: (Int) -> Date?) -> [LibraryDateGroup] {
+                       locale: Locale = .current, dateAt: (Int) -> Date?) -> [LibraryDateGroup] {
         guard count > 0, (sort.key == .captureDate || sort.key == .modificationDate) else { return [] }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
         func title(for date: Date?) -> String {
             guard let date else { return L10n.t("photoLibrary.unknownDate", "未知日期") }
-            let formatter = DateFormatter()
-            formatter.calendar = calendar
-            formatter.locale = locale
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
             return formatter.string(from: date)
         }
         func day(_ date: Date?) -> Date? { date.map { calendar.startOfDay(for: $0) } }
@@ -107,6 +107,12 @@ enum LibraryDateGrouping {
                                            title: title(for: nil)))
         }
         return result
+    }
+
+    static func groups(dates: [Date?], sort: LibrarySortOrder, calendar: Calendar = .current,
+                       locale: Locale = .current) -> [LibraryDateGroup] {
+        guard !dates.isEmpty else { return [] }
+        return groups(count: dates.count, sort: sort, calendar: calendar, locale: locale) { dates[$0] }
     }
 
     static func group(containing index: Int, in groups: [LibraryDateGroup]) -> Int? {
@@ -252,10 +258,19 @@ protocol LibraryAssets {
     func index(of id: String) -> Int?
     func positions(of ids: [String]) -> [Int: String]
     func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup]
+    func dateValues(for sort: LibrarySortOrder) -> [Date?]
 }
 
 extension LibraryAssets {
     var cleanupHistory: CleanupHistory? { nil }
+
+    func dateValues(for sort: LibrarySortOrder) -> [Date?] {
+        guard sort.key == .captureDate || sort.key == .modificationDate else { return [] }
+        return (0..<count).map { index in
+            let item = item(at: index)
+            return sort.key == .modificationDate ? item.modificationDate : item.captureDate
+        }
+    }
 
     func positions(of ids: [String]) -> [Int: String] {
         var positions: [Int: String] = [:]
@@ -280,9 +295,12 @@ protocol SystemLibraryProviding: AnyObject {
     var deletionProvider: LibraryDeletionProviding? { get }
     var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
+    func invalidateLoadCache()
     func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                  resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                  completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32
@@ -308,6 +326,17 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func invalidateLoadCache() {}
+
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validateGalleryItem(item, completion: completion)
+    }
+
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        completion(isCurrent(item))
+        return nil
+    }
+
     func requestDisplay(_ item: LibraryImageItem, hdr: Bool, network: Bool, progress: @escaping (Double) -> Void,
                         completion: @escaping (LibraryImageResult) -> Void) -> Int32 {
         request(item: item, size: PHImageManagerMaximumSize, network: network, progress: progress, completion: completion)
@@ -682,6 +711,8 @@ private struct PhotoSnapshot: LibraryAssets {
     let sortIndex: PhotoSortIndex?
     let reversed: Bool
     let cleanupHistory: CleanupHistory?
+    let captureDates: [Date?]?
+    let modificationDates: [Date?]?
     // PhotoKit tracks changes to outstanding fetches. Retain folder membership fetches
     // too, so an album-only change can invalidate the visible album menu.
     let collections: [PHFetchResult<PHCollection>]
@@ -719,10 +750,14 @@ private struct PhotoSnapshot: LibraryAssets {
     }
 
     func dateGroups(for sort: LibrarySortOrder) -> [LibraryDateGroup] {
-        guard let result else { return [] }
-        return LibraryDateGrouping.groups(count: count, sort: sort) { [result, reversed] index in
-            let asset = result.object(at: reversed ? count - 1 - index : index)
-            return sort.key == .modificationDate ? asset.modificationDate : asset.creationDate
+        LibraryDateGrouping.groups(dates: dateValues(for: sort), sort: sort)
+    }
+
+    func dateValues(for sort: LibrarySortOrder) -> [Date?] {
+        switch sort.key {
+        case .captureDate: return captureDates ?? []
+        case .modificationDate: return modificationDates ?? []
+        default: return []
         }
     }
 }
@@ -811,6 +846,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     private var availabilityObserver: PhotoLibraryAvailabilityRelay?
     private var changed: ((Set<String>?) -> Void)?
     private var observedSnapshot: PhotoSnapshot?
+    private struct CachedLoad {
+        let albumID: String?
+        let sort: LibrarySortOrder
+        let status: PHAuthorizationStatus
+        let albums: [LibraryAlbum]
+        let snapshot: PhotoSnapshot
+    }
+    private var cachedLoad: CachedLoad?
+    private var loadCacheRevision = 0
     private let photoSearchIndex: PhotoSearchIndex?
     private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
@@ -853,6 +897,26 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
+    // A local-identifier fetch can block. Preserve draft/final order off the UI thread.
+    private let galleryValidation = DispatchQueue(label: "epicz.gallery.validation", qos: .userInitiated)
+    private let canvasValidation = DispatchQueue(label: "epicz.canvas.validation", qos: .userInitiated)
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validate(item, on: canvasValidation, completion: completion)
+    }
+
+    func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validate(item, on: galleryValidation, completion: completion)
+    }
+
+    private func validate(_ item: LibraryImageItem, on queue: DispatchQueue, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        let work = DispatchWorkItem { [access] in
+            let valid = currentAsset(for: item, using: access) != nil
+            DispatchQueue.main.async { completion(valid) }
+        }
+        queue.async(execute: work)
+        return work
+    }
+
     func authorize(_ completion: @escaping (LibraryPermission) -> Void) {
         let deliver: (PHAuthorizationStatus) -> Void = { [weak self, generation] status in
             DispatchQueue.main.async {
@@ -872,6 +936,15 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
         loadOperation?.cancel()
+        loadOperation = nil
+        let revision = loadCacheRevision
+        let status = access.status
+        if let cachedLoad, cachedLoad.albumID == albumID, cachedLoad.sort == sort,
+           cachedLoad.status == status, cachedLoad.snapshot.cleanupHistory?.isCurrent() != false {
+            observedSnapshot = cachedLoad.snapshot
+            completion(cachedLoad.albums, cachedLoad.snapshot)
+            return
+        }
         let operation = BlockOperation()
         loadOperation = operation
         let previousNames = sort.key == .name ? cachedNames : [:]
@@ -920,6 +993,22 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             }
             var sortIndex: PhotoSortIndex?
             var nextNames: [String: CachedFilename] = [:]
+            var captureDates: [Date?]?
+            var modificationDates: [Date?]?
+            if (sort.key == .captureDate || sort.key == .modificationDate), let result {
+                var captures: [Date?] = []
+                var modifications: [Date?] = []
+                captures.reserveCapacity(result.count)
+                modifications.reserveCapacity(result.count)
+                for index in 0..<result.count {
+                    guard !operation.isCancelled else { return }
+                    let asset = result.object(at: index)
+                    captures.append(asset.creationDate)
+                    modifications.append(asset.modificationDate)
+                }
+                captureDates = captures
+                modificationDates = modifications
+            }
             if sort.key == .name, let result {
                 nextNames.reserveCapacity(min(result.count, Self.nameCacheLimit))
                 sortIndex = PhotoSortIndex(result: result, operation: operation, reversed: sort.reversed) { asset in
@@ -940,11 +1029,16 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             let snapshot = PhotoSnapshot(result: result, access: access, count: result?.count ?? 0,
                                          sortIndex: sortIndex, reversed: sort.key == .libraryOrder && sort.reversed,
                                          cleanupHistory: history?.isCurrent() == true ? history : nil,
+                                         captureDates: captureDates, modificationDates: modificationDates,
                                          collections: collectionResults)
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
                 if !cleanupOnly { self.observedSnapshot = snapshot }
+                if !cleanupOnly, revision == self.loadCacheRevision, status == access.status, hasAccess {
+                    self.cachedLoad = CachedLoad(albumID: albumID, sort: sort, status: status,
+                                                 albums: albums, snapshot: snapshot)
+                }
                 if !hasAccess {
                     self.invalidateCachedNames()
                 } else if sort.key == .name, self.nameCacheGeneration == nameCacheGeneration {
@@ -1316,6 +1410,11 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         registerObserverIfNeeded(permission)
     }
 
+    func invalidateLoadCache() {
+        loadCacheRevision &+= 1
+        cachedLoad = nil
+    }
+
     func observeAvailability(_ changed: @escaping () -> Void) {
         stopAvailabilityObservation()
         let observer = PhotoLibraryAvailabilityRelay(changed)
@@ -1347,6 +1446,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                     changedIDs = []
                 }
             }
+            self.invalidateLoadCache()
             self.invalidateCachedNames()
             self.changed?(changedIDs)
         }
@@ -1396,6 +1496,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         for id in requests.keys { cancel(id) }
         changed = nil
         observedSnapshot = nil
+        cachedLoad = nil
         if let observer { access.unregister(observer) }
         observer = nil
     }

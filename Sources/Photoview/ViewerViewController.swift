@@ -227,6 +227,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     var prefetchedURLs = Set<URL>()
     var lastNavDirection = 1
     private var fullRequested = false
+    private var fullResolutionOperation: Operation?
     private(set) var folderGeneration = 0 {
         didSet {
             if mismatchScan != nil { mismatchScan = nil; isProcessing = false }
@@ -236,6 +237,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
             warmup = nil
             pendingSlowBackground?.cancel()
             pendingSlowBackground = nil
+            fullResolutionOperation?.cancel()
+            fullResolutionOperation = nil
         }
     }
     private var photoSearchController: EpiczPhotoSearchController?
@@ -1406,8 +1409,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         deferredPhotoSearchResults = nil
         let picked = stripPicked
         if photoSearchSelection == nil { photoSearchSelection = (current, picked, folder.count) }
-        if folder.items.map(\.url) == urls { folder.setPhotoSearchMatches(urls, keeping: current); return }
-        folder.setPhotoSearchMatches(urls, keeping: current)
+        let unchanged = folder.count == urls.count && folder.items.elementsEqual(urls) { $0.url == $1 }
+        if let delta = photoSearchController?.publicationDelta {
+            folder.applySearchPublication(urls, delta: delta, keeping: current)
+        } else {
+            folder.setPhotoSearchMatches(urls, keeping: current)
+        }
+        if unchanged { return }
         reloadPhotoSearchProjection(previous: current, picked: picked)
     }
 
@@ -1526,7 +1534,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         if idx.count > 1 { flash(L10n.f("msg.openedPicked", "已选中打开的 %d 张，← → 只在这几张里翻", idx.count), seconds: 2.5) }
     }
 
-    static func prepareFolder(_ url: URL, preferring explicit: Set<URL>) -> FolderModel? {
+    nonisolated static func prepareFolder(_ url: URL, preferring explicit: Set<URL>) -> FolderModel? {
         guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
         let candidate = FolderModel(photoSearchIndex: .shared)
         guard candidate.open(url: url, preferring: explicit) else {
@@ -2158,19 +2166,33 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let gen = generation
         fullRequested = true
         let loader = self.loader
-        decodeQueue.addOperation { [weak self] in
-            guard self?.generation == gen, let info = loader.info(for: url) else { return }
-            let full = info.isAnimated ? nil : loader.fullImage(for: url)
+        let op = BlockOperation()
+        fullResolutionOperation?.cancel()
+        fullResolutionOperation = op
+        op.addExecutionBlock { [weak self, weak op] in
+            guard self?.generation == gen, op?.isCancelled == false else { return }
+            let result: (info: ImageInfo, full: CGImage?)? = DiskIO.run(
+                for: url, priority: .interactive,
+                isCancelled: { [weak self, weak op] in self?.generation != gen || op?.isCancelled == true }) {
+                    guard let info = loader.info(for: url), op?.isCancelled == false else { return nil }
+                    return (info, info.isAnimated ? nil : loader.fullImage(for: url))
+            }
             DispatchQueue.main.async {
-                guard let self, self.generation == gen else { return }
+                guard let self, self.generation == gen, self.fullResolutionOperation === op else { return }
+                guard let result, let full = result.full else {
+                    self.fullResolutionOperation = nil
+                    self.showImage(resetToFit: false)
+                    return
+                }
                 // 动图走原来的播放流程
-                guard let full else { self.showImage(resetToFit: false); return }
                 self.shown = .sharp
-                self.adopt(full, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+                self.adopt(full, logicalSize: result.info.pixelSize, resetToFit: false, isNew: false)
                 self.updateExifPanel()
                 self.loadRating(for: url)
+                self.fullResolutionOperation = nil
             }
         }
+        decodeQueue.addOperation(op)
     }
 
     /// 由视图在放大超过预览分辨率时触发：后台解码全分辨率并原位替换
@@ -2179,15 +2201,29 @@ final class ViewerViewController: NSViewController, GalleryHost {
         fullRequested = true
         let gen = generation
         let loader = self.loader
-        decodeQueue.addOperation { [weak self] in
-            guard self?.generation == gen, let info = loader.info(for: url) else { return }
-            let full = loader.fullImage(for: url)
+        let op = BlockOperation()
+        fullResolutionOperation?.cancel()
+        fullResolutionOperation = op
+        op.addExecutionBlock { [weak self, weak op] in
+            guard self?.generation == gen, op?.isCancelled == false else { return }
+            let result: (info: ImageInfo, full: CGImage?)? = DiskIO.run(
+                for: url, priority: .interactive,
+                isCancelled: { [weak self, weak op] in self?.generation != gen || op?.isCancelled == true }) {
+                    guard let info = loader.info(for: url), op?.isCancelled == false else { return nil }
+                    return (info, loader.fullImage(for: url))
+            }
             DispatchQueue.main.async {
-                guard let self, self.generation == gen, let full else { return }
+                guard let self, self.generation == gen, self.fullResolutionOperation === op else { return }
+                guard let result, let full = result.full else {
+                    self.fullResolutionOperation = nil
+                    return
+                }
                 self.shown = .sharp
-                self.adopt(full, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
+                self.adopt(full, logicalSize: result.info.pixelSize, resetToFit: false, isNew: false)
+                self.fullResolutionOperation = nil
             }
         }
+        decodeQueue.addOperation(op)
     }
 
     private func adopt(_ image: CGImage, logicalSize: CGSize, resetToFit: Bool, isNew: Bool, draft: Bool = false) {
@@ -2766,14 +2802,12 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let loader = self.loader
         let n = folder.count
 
-        func distance(_ j: Int) -> Int {
-            let d = abs(j - i)
-            return min(d, n - d)   // 翻页是循环的，首尾相邻
+        func around(_ radius: Int) -> Set<URL> {
+            guard radius > 0 else { return [folder.items[i].url] }
+            return Set((-radius...radius).map { folder.items[((i + $0) % n + n) % n].url })
         }
         var keep = Set<URL>()
-        for j in folder.items.indices where distance(j) <= CachePolicy.evictPreviewOutside {
-            keep.insert(folder.items[j].url)
-        }
+        keep = around(min(CachePolicy.evictPreviewOutside, n / 2))
         for stale in prefetchedURLs.subtracting(keep) {
             loader.evictPreview(url: stale)
         }
@@ -2782,7 +2816,6 @@ final class ViewerViewController: NSViewController, GalleryHost {
         // 告诉 ImageLoader 当前看哪张：内存吃紧时留前后 2 张预览、胶片条预热范围内的缩略图
         let items = folder.items
         let dir = lastNavDirection >= 0 ? 1 : -1
-        let around = { (r: Int) in Set((-r...r).map { items[((i + $0) % n + n) % n].url }) }
         let near = around(min(CachePolicy.pressureNear, n / 2))
         let draftKeep = Set((1...CachePolicy.draftKeepAhead).map { items[((i + dir * $0) % n + n) % n].url })
         loader.setFocus(owner: self, current: folder.items[i].url, near: near, ahead: draftKeep,
@@ -2893,7 +2926,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 }
             }
         }
-        loadPanelInfo(url) { [weak self] info, tags in
+        let cancel = loadPanelInfo(url) { [weak self] info, tags in
             guard let self, self.exifRequest.finish(request), !self.exifPanel.isHidden,
                   self.folder.current?.url == url, self.folder.current?.thumbnailStamp == item.thumbnailStamp else { return }
             self.exifPanel.show(info, url: url, rating: self.currentRating, tags: tags, isVideo: self.currentIsVideo,
@@ -2902,6 +2935,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                 return current.url == url && current.thumbnailStamp == item.thumbnailStamp
             }
         }
+        exifRequest.onCancel(cancel, for: request)
     }
 
     /// Hides the information panel and ends its pending read so a late result cannot refill it.
@@ -5075,19 +5109,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
             DispatchQueue.main.async {
                 guard let self, self.folderGeneration == gen else { return }
                 guard self.ratingRevision == revision else { self.loadMissingRatings(then); return }
-                var tagChanged = false
+                var updates = [(url: URL, rating: Int?, label: TagColor?)]()
+                updates.reserveCapacity(missing.count)
                 for (u, (r, label)) in zip(missing, values) {
                     let rating = self.ratingCache[u] ?? r
-                    self.folder.setRating(rating, url: u)
                     self.ratingCache[u] = rating
-                    if let label {
-                        let cur = self.folder.tagColors(for: [u])[u] ?? TagColorSet()
-                        if !cur.contains(label) {
-                            self.folder.setTagColors(cur.with(label, on: true), url: u)
-                            tagChanged = true
-                        }
-                    }
+                    updates.append((u, rating, label))
                 }
+                let tagChanged = self.folder.applyRatingMetadata(updates)
                 if tagChanged { self.refreshTags() }
                 then()
             }
@@ -5879,6 +5908,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         beforeAfterComparison.close()
         #endif
         guard let cv = compareView else { return }
+        for pane in cv.panes { pane.cancelPendingLoads() }
         cv.removeFromSuperview()
         compareView = nil
         compareState = nil
@@ -5891,6 +5921,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         updateRatingLabel()
         refreshInspectOverlays()
     }
+
+#if DEBUG
+    func debugLoadComparisonPane(_ side: Int, index: Int) {
+        guard let pane = compareView?.panes[side] else { return }
+        configurePane(pane, at: side)
+        loadPane(pane, index: index)
+    }
+#endif
 
     private func configurePane(_ pane: ComparePane, at i: Int) {
         let iv = pane.imageView
@@ -5931,18 +5969,23 @@ final class ViewerViewController: NSViewController, GalleryHost {
             let id = pane.loadID
             let size = pane.imageView.pixelSizeOfDisplayedImage
             if largeGrid && max(size.width, size.height) >= 2048 { return }
+            pane.detailOperation?.cancel()
             let loader = self.loader
-            self.decodeQueue.addOperation { [weak pane, weak self] in
-                guard pane != nil, let info = loader.info(for: url),
+            let operation = BlockOperation()
+            pane.detailOperation = operation
+            operation.addExecutionBlock { [weak pane, weak self, weak operation] in
+                guard let operation, !operation.isCancelled, pane != nil, let info = loader.info(for: url),
                       let detail = largeGrid ? loader.preview(for: url, maxPixel: 2048).flatMap({ ImageExporter.scaled($0, longEdge: 2048) }) : loader.fullImage(for: url) else { return }
                 DispatchQueue.main.async { [weak pane, weak self] in
                     guard let self, let pane, pane.loadID == id, pane.url == url, let panes = self.compareView?.panes,
-                          panes.contains(pane), (panes.count > 4) == largeGrid else { return }
+                          panes.contains(pane), (panes.count > 4) == largeGrid, pane.detailOperation === operation else { return }
+                    pane.detailOperation = nil
                     self.compareLoading = true
                     pane.imageView.set(image: detail, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
                     self.compareLoading = false
                 }
             }
+            self.decodeQueue.addOperation(operation)
         }
     }
 
@@ -5951,6 +5994,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard folder.items.indices.contains(index) else { return }
         let url = folder.items[index].url
         let stamp = folder.items[index].thumbnailStamp
+        pane.cancelPendingLoads()
         pane.photoIndex = index
         pane.url = url
         let id = UUID()
@@ -5982,18 +6026,27 @@ final class ViewerViewController: NSViewController, GalleryHost {
         pane.imageView.set(image: nil, resetToFit: true, isNew: true)
         compareLoading = false
         let loader = self.loader
-        decodeQueue.addOperation { [weak self, weak pane] in
-            guard let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px, thumbnailStamp: stamp),
+        let operation = BlockOperation()
+        pane.previewOperation = operation
+        operation.addExecutionBlock { [weak self, weak pane, weak operation] in
+            guard let operation, !operation.isCancelled,
+                  let info = loader.info(for: url), let raw = loader.preview(for: url, maxPixel: px, thumbnailStamp: stamp),
                   let pv = largeGrid ? ImageExporter.scaled(raw, longEdge: 2048) : raw else {
                 DispatchQueue.main.async { [weak self, weak pane] in
-                    guard let pane, pane.loadID == id else { return }
+                    guard let pane, pane.loadID == id, pane.previewOperation === operation else { return }
+                    pane.previewOperation = nil
                     pane.loadError = L10n.f("beforeAfter.unreadableImage", "无法打开「%@」。", url.lastPathComponent)
                     self?.refreshCompareInfo()
                 }
                 return
             }
-            DispatchQueue.main.async { place(pv, info.pixelSize) }
+            DispatchQueue.main.async {
+                guard pane?.previewOperation === operation else { return }
+                pane?.previewOperation = nil
+                place(pv, info.pixelSize)
+            }
         }
+        decodeQueue.addOperation(operation)
     }
 
     private func validPane(at index: Int) -> ComparePane? {
@@ -7615,7 +7668,7 @@ extension ViewerViewController: NSCollectionViewDataSource, NSCollectionViewDele
         op.addExecutionBlock { [weak op] in
             guard op?.isCancelled == false else { return }
             let t = DiskIO.run(for: url, priority: .visible, isCancelled: { [weak op] in op?.isCancelled == true }) {
-                loader.thumb(for: url, stamp: stamp)
+                loader.thumb(for: url, stamp: stamp, isCancelled: { [weak op] in op?.isCancelled == true })
             }
             // 视频出缩略图时顺带读过文件头，时长已经在缓存里
             let d = isVideo ? Video.cachedMeta(url)?.duration : nil

@@ -17,6 +17,7 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
 
     private final class Thumbnail {
         var request: Int32?
+        var validation: DispatchWorkItem?
         var receivedImage = false
     }
     private var pending: [ObjectIdentifier: Thumbnail] = [:]
@@ -103,6 +104,8 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         let previous = pending
         pending.removeAll()
         for thumbnail in previous.values {
+            thumbnail.validation?.cancel()
+            thumbnail.validation = nil
             if let request = thumbnail.request { source.cancel(request) }
         }
         for case let item as FilmstripItem in strip.collectionView.visibleItems() {
@@ -166,14 +169,47 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
                 self.onPermissionChanged?()
                 return
             }
-            if case let .image(image, final) = result, !asset.isVideo || self.source.isCurrent(asset) {
-                cell.setThumbnail(image)
-                thumbnail.receivedImage = true
-                if !final { return }
-            } else if !thumbnail.receivedImage {
-                cell.setThumbnail(nil)
+            let isFinal = if case let .image(_, final) = result { final } else { true }
+            let apply: (Bool) -> Void = { [weak self, weak cell] valid in
+                guard let self, let cell, self.pending[key] === thumbnail, cell.itemIndex == index else { return }
+                guard self.source.permission == .allowed else {
+                    self.pending.removeValue(forKey: key)
+                    cell.setThumbnail(nil)
+                    self.onPermissionChanged?()
+                    return
+                }
+                guard let assets = self.assets, index < assets.count, assets.item(at: index) == asset,
+                      self.pendingChanges?.contains(asset.id) != true else {
+                    self.pending.removeValue(forKey: key)
+                    return
+                }
+                guard valid else {
+                    self.pending.removeValue(forKey: key)
+                    cell.setThumbnail(nil)
+                    return
+                }
+                if case let .image(image, final) = result {
+                    cell.setThumbnail(image)
+                    thumbnail.receivedImage = true
+                    if !final { return }
+                } else if !thumbnail.receivedImage {
+                    cell.setThumbnail(nil)
+                }
+                self.pending.removeValue(forKey: key)
             }
-            self.pending.removeValue(forKey: key)
+            if asset.isVideo, !isFinal {
+                if case let .image(image, _) = result {
+                    cell.setThumbnail(image)
+                    thumbnail.receivedImage = true
+                }
+            } else if asset.isVideo {
+                thumbnail.validation = self.source.validateGalleryItem(asset, completion: { valid in
+                    thumbnail.validation = nil
+                    apply(valid)
+                })
+            } else {
+                apply(true)
+            }
         }
     }
 
@@ -192,6 +228,10 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
     }
 
     private func cancelThumbnail(_ key: ObjectIdentifier) {
-        if let request = pending.removeValue(forKey: key)?.request { source.cancel(request) }
+        if let thumbnail = pending.removeValue(forKey: key) {
+            if let request = thumbnail.request { source.cancel(request) }
+            thumbnail.validation?.cancel()
+            thumbnail.validation = nil
+        }
     }
 }

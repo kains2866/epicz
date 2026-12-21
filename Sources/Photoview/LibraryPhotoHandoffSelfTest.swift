@@ -76,9 +76,11 @@ enum LibraryPhotoHandoffSelfTest {
                 check(false, "cancel during final validation prevented publication")
             } catch is CancellationError { check(!manager.fileExists(atPath: cancelledOutput.path), "cancel during final validation leaves no copy") }
             let interrupted = folder.appendingPathComponent("Interrupted.jpg")
+            var validationCount = 0
             do {
                 try ImageExporter.writePromisedCopy(from: saved, to: interrupted) {
-                    if manager.fileExists(atPath: interrupted.path) { throw CocoaError(.fileReadNoPermission) }
+                    validationCount += 1
+                    if validationCount > 1 { throw CocoaError(.fileReadNoPermission) }
                 }
                 check(false, "permission change during a drop is reported")
             } catch { check(!manager.fileExists(atPath: interrupted.path), "failed promise removes its own partial file") }
@@ -177,7 +179,10 @@ enum LibraryPhotoHandoffSelfTest {
             func receive(_ url: URL, succeeds: Bool) {
                 var completed = false, failed = false
                 delegate.filePromiseProvider(promise, writePromiseTo: url) { error in
-                    DispatchQueue.main.async { failed = error != nil; completed = true }
+                    DispatchQueue.main.async {
+                        failed = error != nil
+                        completed = true
+                    }
                 }
                 check(wait { completed } && failed != succeeds, "promise completion after viewer teardown")
             }

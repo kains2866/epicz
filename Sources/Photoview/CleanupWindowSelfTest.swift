@@ -1425,7 +1425,9 @@ import PhotoKitProtocolCore
                 window.setContentSize(size)
                 await capture("keep-locked", name, size)
             }
-            confirmKeepOverride(accept: false) { key(19, "2") }
+            let lockedSide = review.comparisonSide(member.id) ?? 0
+            let keepSide = lockedSide == 0 ? 1 : 0
+            confirmKeepOverride(accept: false) { key(keepSide == 0 ? 18 : 19, keepSide == 0 ? "1" : "2") }
             check(groupStore.staged.isEmpty && groupStore.isProtected(member.key), "cancelling the comparison choice preserves the old lock")
             guard let keptCopy = retainRun.photos[group.ids[1]]?.key, let candidate = retainRun.photos[group.ids[2]]?.key else { return 1 }
             do { try groupStore.retain([keptCopy]) } catch { return 1 }
@@ -2130,11 +2132,17 @@ import PhotoKitProtocolCore
         multi.performReviewAction("stage", targets: mixed)
         check(decisions.staged.map(\.id) == [group.ids[3]], "only the unprotected photo is staged")
         multi.undoReview()
+        let lockedSide = multi.comparisonSide(locked.id) ?? 0
+        let keepSide = lockedSide == 0 ? 1 : 0
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: multiWindow.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
+            windowNumber: multiWindow.windowNumber, context: nil,
+            characters: keepSide == 0 ? "1" : "2", charactersIgnoringModifiers: keepSide == 0 ? "1" : "2",
+            isARepeat: false, keyCode: keepSide == 0 ? 18 : 19) {
             confirmKeepOverride(accept: true) { multiWindow.sendEvent(event) }
         }
-        check(Set(decisions.staged.map(\.id)) == Set(group.ids.suffix(3)), "the shortcut queues the confirmed photos and preserves the companion")
+        check(decisions.staged.count == group.ids.count - 1 && decisions.staged.contains(locked) &&
+              !decisions.staged.contains { $0.id == companion },
+              "the shortcut queues the confirmed photos and preserves the companion")
         multi.undoReview()
         guard let replaced = run.photos[keep]?.file?.urls.first else { return 1 }
         let priorHistory = decisions.history

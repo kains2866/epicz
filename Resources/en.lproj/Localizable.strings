@@ -2010,6 +2010,8 @@ Drop a folder or image to open";
 "photoLibrary.delete.changed" = "The selection changed or a photo is no longer available. Review your selection and try again.";
 "photoLibrary.delete.unsupported" = "Photos cannot delete at least one of these photos. Review your selection and try again.";
 "photoLibrary.delete.failed" = "Photos could not complete the deletion. Try again or check the selection in Photos.";
+"photoLibrary.batch.validating" = "Verifying photos…";
+"live.native" = "Share Live Photo…";
 "live.share" = "Share Complete Live Photo…";
 "live.files" = "Share Two Files…";
 "live.disclosure" = "The photo and video may include location, other metadata and sound. The recipient may see two separate files.";

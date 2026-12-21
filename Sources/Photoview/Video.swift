@@ -53,7 +53,7 @@ enum Video {
     /// detached task 跑异步 `load`。等待发生在 GCD 线程，不占 Swift 协作池。
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
-        return blockingMeta(url, timeout: readTimeout, load: loadMeta)
+        return blockingMeta(url, timeout: readTimeout, load: { url in await loadMeta(url) })
     }
 
     static func blockingMeta(_ url: URL, timeout: TimeInterval, load: @escaping @Sendable (URL) async -> Meta?) -> Meta? {
@@ -101,23 +101,30 @@ enum Video {
     ///
     /// 调用方都在 GCD 后台队列上（胶片条 OperationQueue、DiskIO、导出）。`copyCGImage(at:)` 自 macOS 15
     /// 弃用，改用回调式生成并在同一个 GCD 线程上等待；不占用 Swift 协作线程池。
-    static func poster(_ url: URL, maxPixel: CGFloat?) -> CGImage? {
+    static func poster(_ url: URL, maxPixel: CGFloat?, isCancelled: () -> Bool = { false }) -> CGImage? {
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         gen.appliesPreferredTrackTransform = true
         if let maxPixel { gen.maximumSize = CGSize(width: maxPixel, height: maxPixel) }
         // 第一帧常是全黑，往后取一点；短视频取不到就回到开头
         let deadline = DispatchTime.now() + readTimeout
         for t in [0.1, 0] {
+            guard !isCancelled() else {
+                gen.cancelAllCGImageGeneration()
+                return nil
+            }
             let semaphore = DispatchSemaphore(value: 0)
             let result = OSAllocatedUnfairLock<CGImage?>(initialState: nil)
             gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: CMTime(seconds: t, preferredTimescale: 600))]) { _, image, _, _, _ in
                 result.withLock { $0 = image }
                 semaphore.signal()
             }
-            guard semaphore.wait(timeout: deadline) == .success else {
-                gen.cancelAllCGImageGeneration()
-                return nil
+            while semaphore.wait(timeout: .now() + 0.05) != .success {
+                if isCancelled() || DispatchTime.now() >= deadline {
+                    gen.cancelAllCGImageGeneration()
+                    return nil
+                }
             }
+            guard !isCancelled() else { return nil }
             if let image = result.withLock({ $0 }) { return image }
         }
         return nil
