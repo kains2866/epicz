@@ -295,6 +295,8 @@ protocol SystemLibraryProviding: AnyObject {
     var deletionProvider: LibraryDeletionProviding? { get }
     var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
@@ -326,6 +328,9 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool { items.allSatisfy(isCurrent) }
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool { review.matches(self) }
+
     func invalidateLoadCache() {}
 
     func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
@@ -897,6 +902,24 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
 
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool {
+        checkedAssets(items, operation: nil) != nil
+    }
+
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool {
+        // Only native, immutable PhotoKit snapshots can leave the main actor.
+        guard review.snapshot == nil || review.snapshot is PhotoSnapshot else { return review.matches(self) }
+        return await withCheckedContinuation { continuation in
+            let work = DispatchWorkItem { [access] in
+                let valid = review.matches { items, deleting in
+                    Self.checkedAssets(items, operation: deleting ? .delete : nil, access: access) != nil
+                }
+                continuation.resume(returning: valid)
+            }
+            galleryValidation.async(execute: work)
+        }
+    }
+
     // A local-identifier fetch can block. Preserve draft/final order off the UI thread.
     private let galleryValidation = DispatchQueue(label: "epicz.gallery.validation", qos: .userInitiated)
     private let canvasValidation = DispatchQueue(label: "epicz.canvas.validation", qos: .userInitiated)
@@ -1361,8 +1384,12 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         checkedAssets(items, operation: operation) != nil
     }
 
-    private func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation) -> [PHAsset]? {
-        guard permission == .allowed, !items.isEmpty else { return nil }
+    private func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation?) -> [PHAsset]? {
+        Self.checkedAssets(items, operation: operation, access: access)
+    }
+
+    private static func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation?, access: PhotoKitAccess) -> [PHAsset]? {
+        guard LibraryPermission(access.status) == .allowed, !items.isEmpty else { return nil }
         let ids = items.map(\.id)
         guard !ids.contains(""), Set(ids).count == ids.count else { return nil }
         let fetched = access.assets(ids: ids)
@@ -1370,7 +1397,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         var byID = [String: PHAsset]()
         for index in 0..<fetched.count {
             let asset = fetched.object(at: index)
-            guard !asset.isHidden, asset.canPerform(operation) else { return nil }
+            guard !asset.isHidden, asset.mediaType == .image || asset.mediaType == .video else { return nil }
+            if let operation, !asset.canPerform(operation) { return nil }
             if operation == .content {
                 guard asset.mediaType == .image, asset.playbackStyle == .image, !asset.mediaSubtypes.contains(.photoLive) else { return nil }
             }
@@ -1381,7 +1409,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             guard let asset = byID[item.id], LibraryImageItem(asset: asset) == item else { return nil }
             ordered.append(asset)
         }
-        return permission == .allowed ? ordered : nil
+        return LibraryPermission(access.status) == .allowed ? ordered : nil
     }
 
     func performProductionWrite(items: [LibraryImageItem], completion: @escaping (Bool) -> Void,

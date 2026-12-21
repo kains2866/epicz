@@ -2069,3 +2069,6 @@ Açmak için klasör veya resim sürükleyin";
 "timeline.unknownDate" = "Bilinmeyen tarih";
 "photoLibrary.unknownDate" = "Bilinmeyen tarih";
 "folder.offline" = "Sürücü bağlantısı kesildi. Yeniden bağlayın veya başka bir klasör açın.";
+"cleanup.ui.deletionVerifying" = "Silinecek fotoğraflar doğrulanıyor %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Fotoğraflar’ın silme isteğine yanıt vermesi bekleniyor…";
+"cleanup.ui.cancelVerification" = "Doğrulamayı iptal et";

@@ -1,8 +1,35 @@
 import CleanupCore
 import Foundation
+import os
 #if canImport(PhotoKitProtocolCore)
 import PhotoKitProtocolCore
 #endif
+
+/// PhotoKit can block on both the snapshot lookup and the current-version fetch.
+/// Only immutable inputs cross to the production validation queue.
+struct LibraryReviewVersions {
+    let items: [LibraryImageItem]
+    var snapshot: LibraryAssets?
+    var peers: [LibraryImageItem] = []
+
+    func matches(_ provider: SystemLibraryProviding) -> Bool {
+        matches { items, deleting in
+            provider.areCurrent(items) && (!deleting || provider.canPerform(.delete, on: items))
+        }
+    }
+
+    func matches(check: ([LibraryImageItem], Bool) -> Bool) -> Bool {
+        guard let snapshot else { return check(items, false) }
+        let positions = snapshot.positions(of: items.map(\.id))
+        guard Set(items.map(\.id)).count == items.count else { return false }
+        let expected = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        guard positions.count == items.count, Set(positions.values) == Set(expected.keys),
+              positions.allSatisfy({ index, id in
+                  (0..<snapshot.count).contains(index) && snapshot.item(at: index) == expected[id]
+              }), check(items, true) else { return false }
+        return peers.isEmpty || check(peers, false)
+    }
+}
 
 /// A draft is a versioned request, not evidence that its asset still exists.
 /// Keep these reads separate from the ordered scanner and any restored preview.
@@ -116,8 +143,13 @@ import PhotoKitProtocolCore
     }
 
     private static func localDigest(_ photo: CleanupPhoto, provider: SystemLibraryProviding) async -> String? {
+        let log = DeletionTrace.log
+        let id = log.makeSignpostID()
+        let span = log.beginInterval("LocalResources", id: id)
+        defer { log.endInterval("LocalResources", span) }
         guard let asset = photo.asset, await photo.image(Int(CleanupScanner.analysisMaxPixel), provider: provider) != nil,
               !Task.isCancelled else { return nil }
+        log.emitEvent("PreviewReady", id: id)
         return await provider.reviewIdentity(for: asset)?.stableDigest
     }
 
@@ -129,24 +161,53 @@ import PhotoKitProtocolCore
         return run.valid && run.historyCurrent
     }
 
+    private enum Verification {
+        case stopped, changed, unavailable(CleanupKey), checked
+    }
+
+    private static func verify(_ photo: CleanupPhoto, run: CleanupRun, provider: SystemLibraryProviding) async -> Verification {
+        guard !Task.isCancelled, !run.stopped, let item = photo.asset,
+              let (fresh, _) = await run.readAsset(item, respectPause: false, includeName: false) else { return .stopped }
+        guard fresh.key == photo.key else { return .changed }
+        guard let digest = await localDigest(photo, provider: provider) else { return .unavailable(photo.key) }
+        guard photo.digest == nil || digest == photo.digest else { return .changed }
+        // Completing the scan cannot replace the independently verified draft's evidence.
+        if let queued = run.pendingReview.photos[photo.id], queued.key == photo.key,
+           let expected = queued.digest, expected != digest { return .changed }
+        return .checked
+    }
+
     /// Availability can change without changing the Photos version. This also
     /// applies when a warm scan completes before the independent check.
     static func verifyLocal(_ targets: [CleanupPhoto], run: CleanupRun, provider: SystemLibraryProviding,
-                            whileCurrent: () -> Bool = { true }) async -> Bool {
+                            whileCurrent: () -> Bool = { true }, progress: (Int) -> Void = { _ in }) async -> Bool {
         guard !run.pendingReview.requiresRescan else { return false }
+        let log = DeletionTrace.log
+        let span = log.beginInterval("VerifyLocal", id: log.makeSignpostID(), "count=\(targets.count)")
+        defer { log.endInterval("VerifyLocal", span) }
         var failures = Set<CleanupKey>()
-        for photo in targets {
-            guard !Task.isCancelled, !run.stopped, let item = photo.asset,
-                  let (fresh, _) = await run.readAsset(item, respectPause: false) else { return false }
-            guard fresh.key == photo.key else { return rejectChange() }
-            guard let digest = await localDigest(photo, provider: provider) else { failures.insert(photo.key); continue }
-            guard photo.digest == nil || digest == photo.digest else { return rejectChange() }
-            // A completed scan may have skipped hashing a unique photo. Its
-            // queue verification still applies when the metadata is unchanged.
-            if let queued = run.pendingReview.photos[photo.id], queued.key == photo.key,
-               let expected = queued.digest, expected != digest { return rejectChange() }
+        let valid = await withTaskGroup(of: Verification.self) { group in
+            // Match the analysis queue's width. Never queue a whole library of resource reads.
+            var remaining = targets.makeIterator()
+            var done = 0
+            for _ in 0..<2 {
+                if let photo = remaining.next() { group.addTask { await verify(photo, run: run, provider: provider) } }
+            }
+            while let result = await group.next() {
+                guard !Task.isCancelled, !run.stopped else { group.cancelAll(); return false }
+                switch result {
+                case .stopped: group.cancelAll(); return false
+                case .changed: group.cancelAll(); return rejectChange()
+                case .unavailable(let key): failures.insert(key)
+                case .checked: break
+                }
+                done += 1
+                progress(done)
+                if let photo = remaining.next() { group.addTask { await verify(photo, run: run, provider: provider) } }
+            }
+            return done == targets.count
         }
-        guard !Task.isCancelled, run.valid, run.historyCurrent, whileCurrent() else { return false }
+        guard valid, !Task.isCancelled, run.valid, run.historyCurrent, whileCurrent() else { return false }
         if !failures.isEmpty {
             run.pendingReview.unavailable = failures
             run.pendingReview.verified = false
@@ -182,6 +243,9 @@ import PhotoKitProtocolCore
 
     func delete(ids: Set<String>, run: CleanupRun, decisions: CleanupDecisions, mutation: CleanupMutation,
                 whileCurrent: @escaping () -> Bool, confirm: (CleanupDeletionPlan) -> Bool,
+                started: (Task<Void, Never>) -> Void = { _ in },
+                progress: @escaping (Int) -> Void = { _ in }, submitting: @escaping () -> Void = {},
+                uncertain: @escaping () -> Void = {},
                 completion: @escaping (Set<String>, String?) -> Void) {
         let reject = { completion([], cleanupText("changed")) }
         guard !run.finished, recheck == nil, ready(ids: ids, run: run, decisions: decisions), whileCurrent(),
@@ -194,30 +258,33 @@ import PhotoKitProtocolCore
         }, groups: [], requested: requested, decisions: decisions, mode: .review)
         guard items.count == ids.count, plan.keys == requested, plan.requiresConfirmation else { return reject() }
         let peers = run.deletionPeers(of: ids)
-        func currentPhotos() -> Bool {
-            let positions = assets.positions(of: items.map(\.id))
-            let expected = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-            guard positions.count == items.count, Set(positions.values) == Set(expected.keys),
-                  positions.allSatisfy({ index, id in
-                      (0..<assets.count).contains(index) && assets.item(at: index) == expected[id]
-                  }), items.allSatisfy(provider.isCurrent), provider.canPerform(.delete, on: items) else { return false }
-            return peers.union(run.deletionPeers(of: ids)).allSatisfy { id in
-                !run.missing.contains(id) && run.photos[id]?.asset.map(provider.isCurrent) == true
-            }
+        func review() -> LibraryReviewVersions? {
+            let related = peers.union(run.deletionPeers(of: ids))
+            let versions = related.sorted().compactMap { run.photos[$0]?.asset }
+            guard related.isDisjoint(with: run.missing), related.count == versions.count else { return nil }
+            return LibraryReviewVersions(items: items, snapshot: assets, peers: versions)
         }
-        guard currentPhotos(), Self.fullLibrary(run), whileCurrent() else { return reject() }
+        guard review()?.matches(provider) == true, Self.fullLibrary(run), whileCurrent() else { return reject() }
         guard confirm(plan) else { return completion([], nil) }
         let current = { [self] in
             whileCurrent() && ready(ids: ids, run: run, decisions: decisions) &&
                 (try? plan.validate(in: decisions, confirmedLast: true)) != nil
         }
-        guard current(), currentPhotos() else { return reject() }
-        recheck = Task { [self] in
-            defer { if !Task.isCancelled { recheck = nil } }
-            guard await Self.verifyLocal(targets, run: run, provider: provider, whileCurrent: current),
-                  current(), currentPhotos() else { return reject() }
-            mutation.delete(items, source: provider, removingFrom: nil, whileCurrent: current, completion: completion)
+        guard current() else { return reject() }
+        let task = Task { [self] in
+            defer { recheck = nil }
+            guard !Task.isCancelled, let before = review(), await provider.checkReviewVersions(before), current(),
+                  await Self.verifyLocal(targets, run: run, provider: provider, whileCurrent: current, progress: progress),
+                  !Task.isCancelled, let after = review(), await provider.checkReviewVersions(after),
+                  !Task.isCancelled, current(), review()?.peers == after.peers else {
+                return completion([], Task.isCancelled ? nil : cleanupText("changed"))
+            }
+            submitting()
+            mutation.delete(items, source: provider, removingFrom: nil, whileCurrent: current,
+                            uncertain: uncertain, completion: completion)
         }
+        recheck = task
+        started(task)
     }
 }
 

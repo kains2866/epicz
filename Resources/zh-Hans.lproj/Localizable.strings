@@ -2086,3 +2086,6 @@ Esc  先关掉右上角的照片信息
 "timeline.unknownDate" = "未知日期";
 "photoLibrary.unknownDate" = "未知日期";
 "folder.offline" = "存储设备已断开。请重新连接设备或打开其他文件夹。";
+"cleanup.ui.deletionVerifying" = "正在核对待删除照片 %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "正在等待系统响应删除请求…";
+"cleanup.ui.cancelVerification" = "取消核对";

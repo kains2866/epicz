@@ -2069,3 +2069,6 @@ Return  Переименовать текущее изображение
 "timeline.unknownDate" = "Дата неизвестна";
 "photoLibrary.unknownDate" = "Дата неизвестна";
 "folder.offline" = "Диск отключён. Подключите его снова или откройте другую папку.";
+"cleanup.ui.deletionVerifying" = "Проверка фото для удаления %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Ожидание ответа приложения «Фото» на запрос удаления…";
+"cleanup.ui.cancelVerification" = "Отменить проверку";

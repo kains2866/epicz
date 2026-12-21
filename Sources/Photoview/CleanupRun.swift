@@ -440,7 +440,7 @@ import PhotoKitProtocolCore
         let lease: Lease?
     }
 
-    func readAsset(_ item: LibraryImageItem, respectPause: Bool = true) async -> (CleanupPhoto, String?)? {
+    func readAsset(_ item: LibraryImageItem, respectPause: Bool = true, includeName: Bool = true) async -> (CleanupPhoto, String?)? {
         guard let provider = source.provider, accessible else { return nil }
         if respectPause, !(await ready()) { return nil }
         let bucket = await provider.reviewCandidate(for: item)
@@ -449,9 +449,9 @@ import PhotoKitProtocolCore
         let stamp = item.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? UUID().uuidString
         let version = "\(stamp)/\(item.pixelSize)/\(item.hasAdjustments)/\(item.isLivePhoto)/\(bucket ?? "?")"
         let key = CleanupKey(id: (namespace ?? "session") + ":" + item.id, version: version)
-        let name: String? = await withCheckedContinuation { continuation in
+        let name: String? = includeName ? await withCheckedContinuation { continuation in
             provider.analysisFilename(for: item) { continuation.resume(returning: $0) }
-        }
+        } : nil
         let photo = CleanupPhoto(key: key, file: nil, unit: nil, asset: item, name: name ?? item.id,
                                  pixels: item.pixelSize, date: item.captureDate)
         return (photo, bucket)

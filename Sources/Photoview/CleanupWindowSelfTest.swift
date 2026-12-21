@@ -788,11 +788,40 @@ import PhotoKitProtocolCore
             deletion.debugTrash()
             acceptFake.invalidate()
         }
+        acceptFakeDeletion()
+        guard let deletionContent = deletion.window?.contentView else { return 1 }
+        let deletionButtons = descendants(deletionContent).compactMap { $0 as? NSButton }
+        let cancelCheck = deletionButtons.first { $0.identifier?.rawValue == "cleanup.cancelVerification" }
+        check(cancelCheck?.isEnabled == true && deletion.debugProgressText.contains("0 / 1"),
+              "confirmation immediately shows cancellable verification")
+        if let panel = deletion.window {
+            for (theme, width) in [(NSAppearance.Name.aqua, 1120), (.darkAqua, 640)] {
+                panel.appearance = NSAppearance(named: theme)
+                panel.setContentSize(NSSize(width: width, height: 520))
+                deletionContent.layoutSubtreeIfNeeded()
+                capturePanel(panel, "deletion-progress-\(width)")
+            }
+        }
+        cancelCheck?.performClick(nil)
+        await waitForChange { !deletion.checking }
+        check(successful.calls == 0 && store.staged == [deletionKey] && deletion.canDelete,
+              "cancelling verification preserves the queue without submitting")
+        successful.beforeFailure = {
+            check(deletion.debugProgressText == cleanupText("deletionWaiting") && cancelCheck?.isEnabled == false,
+                  "Photos submission disables verification cancellation")
+        }
+        acceptFakeDeletion()
+        await waitForChange { !removing.loads.isEmpty }
+        check(successful.calls == 1 && deletion.changed && deletion.stale && !deletion.canDelete && store.staged == [deletionKey],
+              "an unknown transaction failure refreshes Cleanup and marks the parent for reload without a notification")
+        removing.loads.last?.finish([], liveAssets(3, 1, []))
+        await waitForChange { !deletion.stale && deletion.run?.finished == true }
+        removing.loads.removeAll()
         successful.beforeFailure = { deletion.libraryChanged() }
         acceptFakeDeletion()
         await waitForChange { !removing.loads.isEmpty }
         successful.beforeFailure = nil
-        check(successful.calls == 1 && store.staged == [deletionKey] && removing.loads.count == 1, "a failed write keeps the draft and processes the deferred change")
+        check(successful.calls == 2 && store.staged == [deletionKey] && removing.loads.count == 1, "a failed write keeps the draft and processes the deferred change")
         removing.loads.last?.finish([], liveAssets(3, 2, []))
         await waitForChange { !deletion.stale && deletion.run?.finished == true }
         check(deletion.notice.stringValue.contains(LibraryDeletionError.failed.errorDescription!) && deletion.canDelete,
@@ -800,7 +829,8 @@ import PhotoKitProtocolCore
         removing.loads.removeAll()
         acceptFakeDeletion()
         await waitForChange { !removing.loads.isEmpty }
-        check(successful.calls == 2 && store.staged.isEmpty && removing.loads.count == 1, "confirmed fake deletion refreshes All Photos once")
+        check(successful.calls == 3 && store.staged.isEmpty && removing.loads.count == 1, "confirmed fake deletion refreshes All Photos once")
+        check(deletion.rows.isEmpty, "confirmed deletions leave the pending list before reload returns")
         removing.loads.last?.finish([], liveAssets(2, 3, ["2"]))
         await waitForChange { deletion.run?.completed == 2 && deletion.run?.finished == true }
         deletion.debugSelect(.duplicate)

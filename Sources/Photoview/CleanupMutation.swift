@@ -136,7 +136,8 @@ final class CleanupMutation {
     }
 
     func delete(_ items: [LibraryImageItem], source: SystemLibraryProviding, removingFrom album: LibraryAlbum?,
-                whileCurrent: @escaping () -> Bool, completion: @escaping (Set<String>, String?) -> Void) {
+                whileCurrent: @escaping () -> Bool, uncertain: @escaping () -> Void = {},
+                completion: @escaping (Set<String>, String?) -> Void) {
         var versions: [String: LibraryImageItem] = [:]
         var selection: [LibraryImageItem] = []
         for item in items {
@@ -168,7 +169,9 @@ final class CleanupMutation {
             provider.delete(selection, whileCurrent: current) { result in
                 switch result {
                 case .success: complete(ids, nil)
-                case .failure(let error): complete([], error.errorDescription)
+                case .failure(let error):
+                    if case .failed = error, self.operation == token { uncertain() }
+                    complete([], error.errorDescription)
                 }
             }
             return

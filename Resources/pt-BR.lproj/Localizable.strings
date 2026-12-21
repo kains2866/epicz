@@ -2069,3 +2069,6 @@ Arraste uma pasta ou imagem para abrir";
 "timeline.unknownDate" = "Data desconhecida";
 "photoLibrary.unknownDate" = "Data desconhecida";
 "folder.offline" = "Unidade desconectada. Reconecte-a ou abra outra pasta.";
+"cleanup.ui.deletionVerifying" = "Verificando fotos para apagar %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Aguardando a resposta do Fotos ao pedido de exclusão…";
+"cleanup.ui.cancelVerification" = "Cancelar verificação";

@@ -2081,3 +2081,6 @@ Drop a folder or image to open";
 "timeline.unknownDate" = "Unknown date";
 "photoLibrary.unknownDate" = "Unknown date";
 "folder.offline" = "Drive disconnected. Reconnect it or open another folder.";
+"cleanup.ui.deletionVerifying" = "Checking photos for deletion %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Waiting for Photos to respond to the deletion request…";
+"cleanup.ui.cancelVerification" = "Cancel Check";

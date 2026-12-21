@@ -2074,3 +2074,6 @@ Return  重新命名目前圖片
 "timeline.unknownDate" = "未知日期";
 "photoLibrary.unknownDate" = "未知日期";
 "folder.offline" = "儲存裝置已中斷連線。請重新連接裝置或打開其他檔案夾。";
+"cleanup.ui.deletionVerifying" = "正在核對待刪除照片 %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "正在等待系統回應刪除要求…";
+"cleanup.ui.cancelVerification" = "取消核對";
