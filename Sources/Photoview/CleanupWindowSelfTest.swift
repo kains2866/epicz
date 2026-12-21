@@ -788,7 +788,11 @@ import PhotoKitProtocolCore
             deletion.debugTrash()
             acceptFake.invalidate()
         }
+        let priorReads = removing.requests.count
+        removing.analysisResult = nil
         acceptFakeDeletion()
+        await waitForChange { removing.requests.count > priorReads }
+        let suspendedReads = removing.requests.dropFirst(priorReads)
         guard let deletionContent = deletion.window?.contentView else { return 1 }
         let deletionButtons = descendants(deletionContent).compactMap { $0 as? NSButton }
         let cancelCheck = deletionButtons.first { $0.identifier?.rawValue == "cleanup.cancelVerification" }
@@ -799,11 +803,18 @@ import PhotoKitProtocolCore
                 panel.appearance = NSAppearance(named: theme)
                 panel.setContentSize(NSSize(width: width, height: 520))
                 deletionContent.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                try? await Task.sleep(for: .milliseconds(150))
+                check(cancelCheck?.isHiddenOrHasHiddenAncestor == false && deletion.debugProgressText.contains("0 / 1"),
+                      "verification remains visible during a suspended read at width \(width)")
                 capturePanel(panel, "deletion-progress-\(width)")
             }
         }
         cancelCheck?.performClick(nil)
         await waitForChange { !deletion.checking }
+        removing.analysisResult = image
+        check(suspendedReads.contains { removing.cancelled.contains($0.token) }, "cancel the in-flight PhotoKit request")
+        for request in suspendedReads { request.finish(image) }
         check(successful.calls == 0 && store.staged == [deletionKey] && deletion.canDelete,
               "cancelling verification preserves the queue without submitting")
         successful.beforeFailure = {
