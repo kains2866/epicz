@@ -83,7 +83,7 @@ final class LiveShareDirectory: Sendable {
 }
 
 @MainActor
-final class LiveShare: NSObject, NSSharingServiceDelegate {
+final class LiveShare: NSObject, NSSharingServiceDelegate, @preconcurrency NSSharingServicePickerDelegate {
     nonisolated static var title: String { L10n.t("live.share", "Share Complete Live Photo…") }
     private weak var anchor: NSView?
     private let current: () -> Bool
@@ -96,6 +96,7 @@ final class LiveShare: NSObject, NSSharingServiceDelegate {
     private var finderFiles: LibraryShareFiles?
     private var service: NSSharingService?
     private var retained: LiveShare?
+    private var picker: NSSharingServicePicker?
 
     init(anchor: NSView, current: @escaping () -> Bool, finish: @escaping () -> Void) {
         self.anchor = anchor
@@ -108,6 +109,8 @@ final class LiveShare: NSObject, NSSharingServiceDelegate {
         finish = nil
         closeSheet()
         menu?.cancelTracking()
+        picker?.close()
+        picker = nil
         let cancelRequest = stop
         stop = nil
         cancelRequest?()
@@ -192,21 +195,22 @@ final class LiveShare: NSObject, NSSharingServiceDelegate {
         // AppKit rejects a read-only PHLivePhoto. Never advertise its still as a Live Photo.
         guard let payload = LivePair.nativePayload(live) else { offerFiles(); return }
         self.payload = payload
-        let services = NSSharingService.sharingServices(forItems: [payload]).filter { $0.canPerform(withItems: [payload]) }
-        guard !services.isEmpty else { offerFiles(); return }
         let choices = NSMenu()
         menu = choices
-        for service in services {
-            let item = choices.addItem(withTitle: service.title, action: #selector(choose(_:)), keyEquivalent: "")
-            item.target = self
-            item.image = service.image
-            item.representedObject = service
-        }
+        choices.addItem(withTitle: L10n.t("live.native", "Share Live Photo…"), action: #selector(showPicker), keyEquivalent: "").target = self
         choices.addItem(.separator())
         choices.addItem(withTitle: L10n.t("live.files", "Share Two Files…"), action: #selector(offerFiles), keyEquivalent: "").target = self
         choices.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), in: anchor)
         menu = nil
-        if sheet == nil && service == nil { cancel() }
+        if sheet == nil && service == nil && picker == nil { cancel() }
+    }
+
+    @objc private func showPicker() {
+        guard valid(), let anchor, let payload else { return }
+        let picker = NSSharingServicePicker(items: [payload])
+        self.picker = picker
+        picker.delegate = self
+        picker.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     @objc private func choose(_ item: NSMenuItem) {
@@ -246,5 +250,17 @@ final class LiveShare: NSObject, NSSharingServiceDelegate {
 
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
         self.sharingService(sharingService, didShareItems: items)
+    }
+
+    func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        guard let service else { cancel(); return }
+        self.service = service
+        retained = self
+    }
+
+    func sharingServicePicker(_ picker: NSSharingServicePicker, delegateFor service: NSSharingService) -> NSSharingServiceDelegate? {
+        self.service = service
+        retained = self
+        return self
     }
 }

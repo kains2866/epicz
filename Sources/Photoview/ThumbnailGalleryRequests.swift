@@ -1,5 +1,10 @@
 import AppKit
 
+private final class ThumbnailLoaderBox: @unchecked Sendable {
+    let loader: ImageLoader
+    init(_ loader: ImageLoader) { self.loader = loader }
+}
+
 /// One pool per immutable projection. A request occupies a slot until its final callback.
 @MainActor
 final class ThumbnailGalleryRequests {
@@ -163,14 +168,14 @@ final class ThumbnailGalleryRequests {
             switch snapshot {
             case .folder(let files, let queue):
                 let file = files[key.index]
-                let loader = ImageLoader.shared
-                if let hit = loader.cachedThumb(for: file.url, stamp: file.thumbnailStamp, minimum: key.pixels) {
+                let loader = ThumbnailLoaderBox(ImageLoader.shared)
+                if let hit = loader.loader.cachedThumb(for: file.url, stamp: file.thumbnailStamp, minimum: key.pixels) {
                     deliver(.image(hit, final: true)); continue
                 }
                 let op = BlockOperation()
                 op.addExecutionBlock { [weak op] in
                     guard op?.isCancelled == false else { return }
-                    let result = loader.thumb(for: file.url, targetPixel: key.pixels, stamp: file.thumbnailStamp)
+                    let result = loader.loader.thumb(for: file.url, targetPixel: key.pixels, stamp: file.thumbnailStamp)
                     DispatchQueue.main.async { [weak op] in
                         guard op?.isCancelled == false else { deliver(.cancelled); return }
                         deliver(result.map { .image($0, final: true) } ?? .failure)

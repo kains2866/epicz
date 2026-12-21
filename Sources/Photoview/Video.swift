@@ -53,7 +53,7 @@ enum Video {
     /// detached task 跑异步 `load`。等待发生在 GCD 线程，不占 Swift 协作池。
     static func meta(_ url: URL) -> Meta? {
         if let hit = cachedMeta(url) { return hit }
-        return blockingMeta(url, timeout: readTimeout, load: loadMeta)
+        return blockingMeta(url, timeout: readTimeout, load: { url in await loadMeta(url) })
     }
 
     static func blockingMeta(_ url: URL, timeout: TimeInterval, load: @escaping @Sendable (URL) async -> Meta?) -> Meta? {
