@@ -1,5 +1,11 @@
 import Foundation
+import os
 @preconcurrency import Photos
+
+// Only stage timings and counts belong here. Never log asset identifiers or resource data.
+enum DeletionTrace {
+    static let log = OSSignposter(subsystem: "io.github.kains2866.epicz", category: "CleanupDeletion")
+}
 
 protocol LibraryDeletionProviding {
     /// Completes on the main queue after the system transaction finishes.
@@ -79,15 +85,24 @@ struct SystemPhotoLibraryDeletion<Access: LibraryDeletionAccess>: LibraryDeletio
     func delete(_ items: [LibraryImageItem], whileCurrent: @escaping () -> Bool,
                 completion: @escaping (Result<Void, LibraryDeletionError>) -> Void) {
         SystemPhotoLibraryEditing.writes.enter()
+        let log = DeletionTrace.log
+        let id = log.makeSignpostID()
+        let span = log.beginInterval("PhotosWrite", id: id, "count=\(items.count)")
         DispatchQueue.global(qos: .userInitiated).async {
+            log.emitEvent("WriteDequeued", id: id)
             let result: Result<Void, LibraryDeletionError>
             do {
                 _ = try checkedAssets(items)
+                log.emitEvent("AssetsChecked", id: id)
                 guard whileCurrent() else { throw LibraryDeletionError.changed }
+                log.emitEvent("BeforeTransaction", id: id)
                 try access.transact {
+                    log.emitEvent("InsideTransaction", id: id)
                     let current = try checkedAssets(items)
+                    log.emitEvent("VersionsChecked", id: id)
                     guard whileCurrent() else { throw LibraryDeletionError.changed }
                     access.delete(current)
+                    log.emitEvent("DeletionRequested", id: id)
                 }
                 result = .success(())
             } catch let error as LibraryDeletionError {
@@ -104,6 +119,7 @@ struct SystemPhotoLibraryDeletion<Access: LibraryDeletionAccess>: LibraryDeletio
                 }
             }
             DispatchQueue.main.async {
+                log.endInterval("PhotosWrite", span)
                 defer { SystemPhotoLibraryEditing.writes.leave() }
                 completion(result)
             }

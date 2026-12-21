@@ -117,8 +117,13 @@ final class CleanupMutation {
     // could deadlock the transaction. Reject the write if it cannot be checked.
     private nonisolated static func checkReview(_ current: @escaping @MainActor () -> Bool) -> Bool {
         if Thread.isMainThread { return MainActor.assumeIsolated { current() } }
+        let log = DeletionTrace.log
+        let id = log.makeSignpostID()
+        let span = log.beginInterval("ReviewRoundTrip", id: id)
+        defer { log.endInterval("ReviewRoundTrip", span) }
         let result = OSAllocatedUnfairLock(initialState: false)
         let check = DispatchWorkItem {
+            log.emitEvent("ReviewOnMain", id: id)
             let valid = MainActor.assumeIsolated { current() }
             result.withLock { $0 = valid }
         }
