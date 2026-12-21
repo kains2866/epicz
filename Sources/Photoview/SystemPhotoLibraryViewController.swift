@@ -1,60 +1,6 @@
 import AppKit
 import Photos
 
-private final class BatchValidationGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Bool, Never>?
-    private var work: DispatchWorkItem?
-    private var outcome: Bool?
-
-    func install(_ continuation: CheckedContinuation<Bool, Never>) {
-        lock.lock()
-        if let outcome {
-            lock.unlock()
-            continuation.resume(returning: outcome)
-        } else {
-            self.continuation = continuation
-            lock.unlock()
-        }
-    }
-
-    func install(_ work: DispatchWorkItem?) {
-        guard let work else { return }
-        lock.lock()
-        if outcome != nil {
-            lock.unlock()
-            work.cancel()
-        } else {
-            self.work = work
-            lock.unlock()
-        }
-    }
-
-    func finish(_ value: Bool) {
-        complete(value, cancelWork: false)
-    }
-
-    func cancel() {
-        complete(false, cancelWork: true)
-    }
-
-    private func complete(_ value: Bool, cancelWork: Bool) {
-        lock.lock()
-        guard outcome == nil else {
-            lock.unlock()
-            return
-        }
-        outcome = value
-        let continuation = self.continuation
-        self.continuation = nil
-        let work = self.work
-        self.work = nil
-        lock.unlock()
-        if cancelWork { work?.cancel() }
-        continuation?.resume(returning: value)
-    }
-}
-
 final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValidation, GalleryHost {
     let gallery = ThumbnailGalleryCoordinator()
     var onOpen: (() -> Void)?
@@ -3714,19 +3660,23 @@ extension SystemPhotoLibraryViewController {
             if case .export = choice { SystemPhotoLibraryEditing.writes.enter() }
             Task { @MainActor [self] in
                 defer { if case .export = choice { SystemPhotoLibraryEditing.writes.leave() } }
+                guard self.batch === operation else { return }
                 self.batchMessage = L10n.t("photoLibrary.batch.validating", "正在验证照片…")
                 self.show(self.status)
-                guard await self.validateBatchItems(items), self.batch === operation,
+                guard await self.validateBatchItems(items, operation: operation), self.batch === operation,
                       !operation.flag.isSet, self.hasAccess(), self.selectionAvailable,
                       self.albumID == currentAlbum else {
+                    if let copyToken { _ = self.clipboard.finishBatch(copyToken) }
+                    guard self.batch === operation else { return }
                     self.cancelBatch()
                     self.updateToolButtons()
                     self.show(self.status)
                     return
                 }
                 let result = await operation.run(choice, items: items, albumID: currentAlbum, provider: self.details) { index in
+                    guard self.batch === operation else { return }
                     self.batchMessage = L10n.f("msg.batchProgress", "正在处理… %1$d / %2$d", index, items.count)
-                    self.show(self.status)
+                    self.message.stringValue = self.batchMessage ?? ""
                 }
                 let copyOwnsBoard = copyToken.map(self.clipboard.finishBatch) ?? false
                 guard self.batch === operation else { return }
@@ -3770,20 +3720,10 @@ extension SystemPhotoLibraryViewController {
         return true
     }
 
-    private func validateBatchItems(_ items: [LibraryImageItem]) async -> Bool {
+    private func validateBatchItems(_ items: [LibraryImageItem], operation: LibrarySelectionBatch) async -> Bool {
         for item in items {
-            guard !Task.isCancelled, hasAccess() else { return false }
-            let gate = BatchValidationGate()
-            let valid = await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    gate.install(continuation)
-                    let work = source.validateGalleryItem(item) { gate.finish($0) }
-                    gate.install(work)
-                }
-            } onCancel: {
-                gate.cancel()
-            }
-            guard valid else { return false }
+            guard batch === operation, !operation.flag.isSet, !Task.isCancelled, hasAccess(),
+                  await operation.validate(item, source: source) else { return false }
         }
         return true
     }

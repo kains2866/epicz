@@ -138,6 +138,17 @@ enum LibrarySelectionBatchSelfTest {
                 try manager.createDirectory(at: output, withIntermediateDirectories: false)
                 try Data("keep".utf8).write(to: output.appendingPathComponent("Camera.jpg"))
                 viewer.exportDirectory = output
+                var lateValidation: ((Bool) -> Void)?
+                let validation = DispatchWorkItem {}
+                source.galleryValidator = { _, reply in lateValidation = reply; return validation }
+                viewer.shareCurrent(nil)
+                try confirm()
+                try expect(wait { lateValidation != nil }, "Share reaches asset preflight")
+                viewer.batch?.stop()
+                try expect(wait { viewer.batch == nil } && validation.isCancelled, "Stop releases preflight without a reply")
+                source.galleryValidator = nil
+                lateValidation?(true)
+                try expect(provider.requests.isEmpty, "Late validation cannot prepare files")
                 UserDefaults.standard.set(0, forKey: "export.format")
                 let watermarkPreferences = WatermarkMemory.defaults
                 let watermarkKey = WatermarkMemory.exportKey
@@ -207,6 +218,7 @@ enum LibrarySelectionBatchSelfTest {
                     copied = await names.run(.names, items: items, provider: provider) { _ in }.names.map(\.1)
                 }
                 try expect(wait { copied != nil } && copied == ["0.jpg", "2.jpg"], "Names revalidate every saved revision before writing")
+                try expect(!names.copyingNames && !names.validatingHandoff, "Completed batch clears its phase flags")
                 let destination = try BatchConvert.OutputDirectory(output)
                 let settings = BatchConvert.Settings(uti: "public.jpeg", ext: "jpg", quality: 85, options: ExportOptions(), outDir: output, forceReencode: true)
                 let replacement = directory.appendingPathComponent("replacement", isDirectory: true)
