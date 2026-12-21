@@ -1998,6 +1998,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "photoLibrary.delete.changed" = "Vùng chọn đã thay đổi hoặc có ảnh không còn truy cập được. Hãy kiểm tra vùng chọn và thử lại.";
 "photoLibrary.delete.unsupported" = "Ứng dụng Ảnh không thể xóa ít nhất một ảnh đã chọn. Hãy kiểm tra vùng chọn và thử lại.";
 "photoLibrary.delete.failed" = "Ứng dụng Ảnh không thể hoàn tất việc xóa. Hãy thử lại hoặc kiểm tra vùng chọn trong Ảnh.";
+"photoLibrary.batch.validating" = "Đang xác minh ảnh…";
+"live.native" = "Chia sẻ Live Photo…";
 "live.share" = "Chia sẻ toàn bộ Live Photo…";
 "live.files" = "Chia sẻ hai tệp…";
 "live.disclosure" = "Ảnh và video có thể bao gồm vị trí, siêu dữ liệu khác và âm thanh. Người nhận có thể thấy hai tệp riêng biệt.";

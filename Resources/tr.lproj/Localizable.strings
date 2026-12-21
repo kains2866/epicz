@@ -1998,6 +1998,8 @@ Açmak için klasör veya resim sürükleyin";
 "photoLibrary.delete.changed" = "Seçim değişti veya bir fotoğrafa artık erişilemiyor. Seçimi kontrol edin ve yeniden deneyin.";
 "photoLibrary.delete.unsupported" = "Fotoğraflar uygulaması bu fotoğraflardan en az birini silemiyor. Seçimi kontrol edin ve yeniden deneyin.";
 "photoLibrary.delete.failed" = "Fotoğraflar uygulaması silme işlemini tamamlayamadı. Yeniden deneyin veya seçimi Fotoğraflar’da kontrol edin.";
+"photoLibrary.batch.validating" = "Fotoğraflar doğrulanıyor…";
+"live.native" = "Live Photo’yu Paylaş…";
 "live.share" = "Live Photo’nun Tamamını Paylaş…";
 "live.files" = "İki Dosya Paylaş…";
 "live.disclosure" = "Fotoğraf ve video konum, diğer üst veriler ve ses içerebilir. Alıcı iki ayrı dosya görebilir.";
