@@ -95,42 +95,62 @@ import PhotoKitProtocolCore
     private var pauseWaiters = [CheckedContinuation<Void, Never>]()
     var paused = false {
         didSet {
-            if paused { saveCompleted() } else { wake() }
+            if paused { saveCompleted() }
+            wake()
             updateActivity()
         }
     }
     private func wake() {
+        budgetTimer?.cancel()
+        budgetTimer = nil
         for waiter in pauseWaiters { waiter.resume() }
         pauseWaiters.removeAll(keepingCapacity: true)
     }
     private var activity: NSObjectProtocol?
     private var background = false
     private var backgroundBudget = BackgroundBudget()
+    private var budgetTimer: Task<Void, Never>?
+    var budgetNow: () -> Double = { ProcessInfo.processInfo.systemUptime }
     func setBackground(_ value: Bool) {
         guard background != value else { return }
         background = value
+        wake()
         updateActivity()
     }
 
     func receiveMemoryPressure(_ pressure: BackgroundBudget.Pressure) {
-        backgroundBudget.receive(pressure, at: ProcessInfo.processInfo.systemUptime)
+        backgroundBudget.receive(pressure, at: budgetNow())
         wake()
     }
 
     private func waitForBackgroundBudget() async -> Bool {
-        guard background else { return true }
-        while !Task.isCancelled {
-            let now = ProcessInfo.processInfo.systemUptime
-            switch backgroundBudget.delay(at: now, background: true, paused: paused) {
+        var throttleStart: Double?
+        while !Task.isCancelled && !stopped {
+            let now = budgetNow()
+            let deadline: Double?
+            switch backgroundBudget.delay(at: now, background: background, paused: paused) {
             case .run: return true
             case .slow(let milliseconds):
-                do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return false }
+                let start = throttleStart ?? now
+                throttleStart = start
+                let due = start + Double(milliseconds) / 1000
+                if now >= due { return true }
+                deadline = due
             case .hold:
-                // Pressure notifications are edge-triggered. A continuation alone can
-                // remain suspended forever after the normal state has recovered.
-                // Recheck at a bounded interval so recovery and foreground handoff
-                // progress even when the OS sends no further notification.
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return false }
+                throttleStart = nil
+                deadline = paused ? nil : backgroundBudget.recoveryDeadline(at: now)
+            }
+            // Only the serial scan consumer enters this gate. cancel(), pressure
+            // changes and handoff all disarm the same one-shot timer via wake().
+            await withCheckedContinuation { waiter in
+                pauseWaiters.append(waiter)
+                if let deadline {
+                    budgetTimer = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(deadline - now)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        self?.wake()
+                    }
+                }
             }
         }
         return false
@@ -723,7 +743,8 @@ extension CleanupRun {
             let item = assets.item(at: position)
             guard item.id == positions[position] else { return nil }
             if item.isVideo { next.videoIDs.insert(prefix + item.id); continue }
-            guard let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
+            guard await waitForBackgroundBudget(), await ready(), activeLease === lease,
+                  let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
             let (photo, bucket) = describe(input)
             next.entries[photo.id] = .init(photo, asset: item, bucket: bucket, features: input.features)
             if input.cacheHit { reused += 1 }
@@ -744,7 +765,7 @@ extension CleanupRun {
         var after = await next.project()
         if !after.needsDigest.isEmpty {
             for id in after.needsDigest {
-                guard await ready(), activeLease === lease, let photo = after.photos[id],
+                guard await waitForBackgroundBudget(), await ready(), activeLease === lease, let photo = after.photos[id],
                       let asset = photo.asset, let provider = source.provider else { return nil }
                 let cacheID = "sha256:" + id
                 if let data = await load(id: cacheID, version: photo.key.version, lease: lease), data.count == 64,

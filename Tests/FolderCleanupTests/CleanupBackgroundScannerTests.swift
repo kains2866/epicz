@@ -8,6 +8,28 @@ import XCTest
 @MainActor final class CleanupBackgroundScannerTests: XCTestCase {
     private let sort = LibrarySortOrder(key: .captureDate, reversed: true)
 
+    func testBudgetAdvancesDuringWarningAndForegroundTakeover() async throws {
+        for takeover in [false, true] {
+            let library = Library()
+            library.analysisImage = try makeImage()
+            let scanner = try makeScanner(library)
+            scanner.start(after: .zero)
+            try await supplyAssets(assets(for: library), to: library)
+            let run = try XCTUnwrap(scanner.run)
+            defer { run.cancel() }
+            run.receiveMemoryPressure(takeover ? .critical : .warning)
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(library.analysisRequests.isEmpty)
+            if takeover { run.setBackground(false) }
+            let start = ContinuousClock.now
+            while library.analysisRequests.isEmpty && start.duration(to: .now) < .seconds(1) {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            print("C1 takeover=\(takeover) elapsed=\(start.duration(to: .now)) reads=\(library.analysisRequests.count)")
+            XCTAssertEqual(library.analysisRequests, ["0"])
+        }
+    }
+
     func testStartupNeverRequestsAuthorizationAndLimitedAccessDropsPendingLoad() async throws {
         let library = Library()
         library.permission = .unknown
