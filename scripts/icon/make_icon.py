@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = Path(__file__).with_name('epicz-jade.png')
+SOURCE = Path(__file__).with_name('epicz-obsidian.png')
 
 
 def main():
