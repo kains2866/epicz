@@ -35,6 +35,7 @@ final class EpiczPhotoSearchController {
     private var matches = Set<URL>()
     private var pendingMatchPositions: [Int] = []
     private var publishedMatchPositions: [Int] = []
+    private(set) var publicationDelta: (id: UUID, previous: Int, added: [URL])?
     private var published: (uniqueCount: Int, resultCount: Int)?
     private var pendingUpdate: Task<Void, Never>?
 
@@ -219,6 +220,9 @@ final class EpiczPhotoSearchController {
         status: (Int) -> EpiczPhotoSearchBar.Status
     ) {
         let shouldPublish = published?.uniqueCount != matches.count && (includeEmpty || !matches.isEmpty)
+        if shouldPublish, let requestID {
+            publicationDelta = (requestID, publishedMatchPositions.count, pendingMatchPositions.map { requestURLs[$0] })
+        }
         let results = shouldPublish ? mergePublishedMatches() : nil
         if let results { published = (matches.count, results.count) }
         bar.updateStatus(status(published?.resultCount ?? 0))
@@ -233,6 +237,7 @@ final class EpiczPhotoSearchController {
 
     private func invalidateRequest() {
         requestID = nil
+        publicationDelta = nil
         requestURLs = []
         requestPositions = [:]
         if progress != nil { engine.cancel() }

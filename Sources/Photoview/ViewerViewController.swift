@@ -1411,8 +1411,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         deferredPhotoSearchResults = nil
         let picked = stripPicked
         if photoSearchSelection == nil { photoSearchSelection = (current, picked, folder.count) }
-        if folder.items.map(\.url) == urls { folder.setPhotoSearchMatches(urls, keeping: current); return }
-        folder.setPhotoSearchMatches(urls, keeping: current)
+        let unchanged = folder.count == urls.count && folder.items.elementsEqual(urls) { $0.url == $1 }
+        if let delta = photoSearchController?.publicationDelta {
+            folder.applySearchPublication(urls, delta: delta, keeping: current)
+        } else {
+            folder.setPhotoSearchMatches(urls, keeping: current)
+        }
+        if unchanged { return }
         reloadPhotoSearchProjection(previous: current, picked: picked)
     }
 

@@ -111,6 +111,14 @@ final class FolderModel {
     private var photoSearchMatches: Set<URL>?
     var hasCleanupSearchScope: Bool { photoSearchMatches != nil }
     private var photoSearchItems: [ImageItem]?
+    private var searchOffsets: [URL: Int]?
+    private var searchOrder = [Int]()
+    private var searchRequest: UUID?
+#if DEBUG
+    func seedSearchBenchmark(_ urls: [URL]) {
+        baseItems = urls.map { ImageItem(url: $0) }
+    }
+#endif
     var items: [ImageItem] { photoSearchItems ?? baseItems }
     private(set) var index: Int = 0
     /// 筛选或有藏起来的文件时存着完整列表，items 只是其中显示的；nil 表示显示全部
@@ -353,6 +361,7 @@ final class FolderModel {
             return
         }
         baseItems.removeAll { urls.contains($0.url) }
+        resetSearchOffsets()
         photoSearchItems?.removeAll { urls.contains($0.url) }
         unfiltered?.removeAll { urls.contains($0.url) }
         hidden.subtract(urls)
@@ -381,7 +390,57 @@ final class FolderModel {
         index = currentURL.flatMap { index(of: $0) } ?? 0
     }
 
+    private func resetSearchOffsets() {
+        searchOffsets = nil
+        searchOrder = []
+        searchRequest = nil
+    }
+
+    /// A deferred edit can skip publications. Rebuild from the cumulative hits
+    /// whenever the previous publication or the folder order no longer matches.
+    func applySearchPublication(_ urls: [URL], delta: (id: UUID, previous: Int, added: [URL]), keeping focus: URL?) {
+        if searchOffsets == nil {
+            var offsets = [URL: Int]()
+            offsets.reserveCapacity(baseItems.count)
+            for (i, item) in baseItems.enumerated() where !Video.isVideo(item.url) { offsets[item.url] = i }
+            searchOffsets = offsets
+        }
+        let extending = searchRequest == delta.id && photoSearchMatches?.count == delta.previous
+        let incoming = extending ? delta.added : urls
+        guard let offsets = searchOffsets else { return }
+        var added = [Int]()
+        added.reserveCapacity(incoming.count)
+        for url in incoming {
+            guard let position = offsets[url] else {
+                // A changed RAW/JPEG representative needs the pair-aware projection.
+                setPhotoSearchMatches(urls, keeping: focus)
+                return
+            }
+            added.append(position)
+        }
+        if !extending { searchOrder = []; photoSearchMatches = [] }
+        frozenSearch = nil
+        searchRequest = delta.id
+        photoSearchMatches?.formUnion(incoming)
+        added.sort()
+        var order = [Int]()
+        order.reserveCapacity(searchOrder.count + added.count)
+        var i = 0
+        for position in added {
+            while i < searchOrder.count && searchOrder[i] < position {
+                order.append(searchOrder[i]); i += 1
+            }
+            order.append(position)
+        }
+        order.append(contentsOf: searchOrder[i...])
+        searchOrder = order
+        photoSearchItems = order.map { baseItems[$0] }
+        invalidateCountCache()
+        index = focus.flatMap { index(of: $0) } ?? 0
+    }
+
     private func projectPhotoSearchMatches() {
+        resetSearchOffsets()
         if let frozenSearch {
             let byURL = Dictionary(uniqueKeysWithValues: baseItems.map { ($0.url, $0) })
             photoSearchItems = frozenSearch.compactMap { original in
@@ -441,6 +500,14 @@ final class FolderModel {
 
     func index(of url: URL) -> Int? {
         let shown = hidden.contains(url) ? pairPartner(of: url) : url
+        if let shown, let offsets = searchOffsets, let target = offsets[shown], searchRequest != nil {
+            var low = 0, high = searchOrder.count
+            while low < high {
+                let mid = (low + high) / 2
+                if searchOrder[mid] < target { low = mid + 1 } else { high = mid }
+            }
+            return low < searchOrder.count && searchOrder[low] == target ? low : nil
+        }
         return items.firstIndex { $0.url == shown }
     }
 
@@ -868,6 +935,7 @@ final class FolderModel {
         closePhotoSearchIndexSource()
         folderURL = nil
         baseItems = []
+        resetSearchOffsets()
         frozenSearch = nil
         photoSearchMatches = nil
         photoSearchItems = nil
@@ -998,6 +1066,7 @@ final class FolderModel {
 
     /// 当前文件已重命名后更新列表中的路径（不重扫目录）
     func renameCurrent(to newName: String) {
+        resetSearchOffsets()
         guard items.indices.contains(index) else { return }
         membershipRevision &+= 1
         let old = items[index].url
