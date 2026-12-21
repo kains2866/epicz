@@ -223,12 +223,23 @@ enum LibraryImageStatus: Equatable {
     }
 }
 
+/// Preserve every category seen through the snapshot, including a deletion
+/// followed by a restore of the same identifier.
+struct CleanupDelta: Sendable {
+    var inserted = Set<String>()
+    var updated = Set<String>()
+    var deleted = Set<String>()
+    var touched: Set<String> { inserted.union(updated).union(deleted) }
+    var onlyDeletes: Bool { !deleted.isEmpty && inserted.isEmpty && updated.isEmpty }
+}
+
 struct CleanupHistory: Sendable {
     let scope: String
     let libraryIdentifier: String
     let token: Data
-    /// IDs touched after the supplied checkpoint through this snapshot, or nil for incomplete history.
-    let changes: @Sendable (Data) async -> Set<String>?
+    /// Changes after the supplied checkpoint through this snapshot, or nil for incomplete history.
+    let delta: @Sendable (Data) async -> CleanupDelta?
+    func changes(_ checkpoint: Data) async -> Set<String>? { await delta(checkpoint)?.touched }
     let isCurrent: @Sendable () -> Bool
     var dateSort: LibrarySortOrder? = nil
 
@@ -426,6 +437,15 @@ extension PhotoKitAccess {
 }
 
 extension CleanupHistory {
+    // A union-only source has no evidence that any identifier was deleted.
+    init(scope: String, libraryIdentifier: String, token: Data,
+         changes: @escaping @Sendable (Data) async -> Set<String>?, isCurrent: @escaping @Sendable () -> Bool,
+         dateSort: LibrarySortOrder? = nil) {
+        self.init(scope: scope, libraryIdentifier: libraryIdentifier, token: token, delta: { checkpoint in
+            await changes(checkpoint).map { CleanupDelta(updated: $0) }
+        }, isCurrent: isCurrent, dateSort: dateSort)
+    }
+
     static func allPhotos<Token: NSObject & NSSecureCoding & Sendable, Changes: Sequence>(
         sort: LibrarySortOrder, authorizedIdentifier: @escaping @Sendable () -> String?,
         currentToken: @escaping @Sendable () -> Token,
@@ -443,22 +463,22 @@ extension CleanupHistory {
         let direction = sort.reversed ? "reverse" : "forward"
         let locale = sort.key == .name ? ":\(Locale.current.identifier)" : ""
         let scope = "all:\(sort.key.rawValue):\(direction)\(locale)"
-        return Self(scope: scope, libraryIdentifier: identifier, token: data, changes: { checkpoint in
+        return Self(scope: scope, libraryIdentifier: identifier, token: data, delta: { checkpoint in
             guard !Task.isCancelled,
                   let previous = try? NSKeyedUnarchiver.unarchivedObject(ofClass: Token.self, from: checkpoint),
                   authorizedIdentifier() == identifier else { return nil }
-            if previous == snapshot { return [] }
-            var ids = Set<String>()
+            if previous == snapshot { return CleanupDelta() }
+            var delta = CleanupDelta()
             do {
                 for change in try fetch(previous) {
                     guard !Task.isCancelled else { return nil }
                     let batch = try details(change)
-                    ids.formUnion(batch.inserted)
-                    ids.formUnion(batch.updated)
-                    ids.formUnion(batch.deleted)
+                    delta.inserted.formUnion(batch.inserted)
+                    delta.updated.formUnion(batch.updated)
+                    delta.deleted.formUnion(batch.deleted)
                     // The library may already contain transactions newer than the asset fetch.
                     if batch.token == snapshot {
-                        return !Task.isCancelled && authorizedIdentifier() == identifier ? ids : nil
+                        return !Task.isCancelled && authorizedIdentifier() == identifier ? delta : nil
                     }
                 }
             } catch { return nil }

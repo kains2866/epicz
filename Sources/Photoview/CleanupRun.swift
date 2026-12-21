@@ -632,9 +632,9 @@ extension CleanupRun {
         let prefix = namespace + ":"
         let next: CleanupSavedLibrary
         if let previous, previous.scope == scope,
-           let changed = await history.changes(previous.token),
+           let delta = await history.delta(previous.token),
            let saved = await CleanupSavedLibrary.decode(previous.contents, prefix: prefix),
-           let updated = await synchronize(saved, changed: changed, assets: assets, prefix: prefix, lease: lease) {
+           let updated = await synchronize(saved, delta: delta, assets: assets, prefix: prefix, lease: lease) {
             rebuilding = false
             // A warm read must not dirty SQLite or copy the original payload.
             if !restoring && previous.token == history.token {
@@ -696,19 +696,28 @@ extension CleanupRun {
         restored = max(0, result.analyzedCount - analyzed - reused)
     }
 
-    private func synchronize(_ saved: CleanupSavedLibrary, changed: Set<String>, assets: LibraryAssets,
+    private func project(_ saved: CleanupSavedLibrary, excluding ids: Set<String> = []) async -> CleanupSavedLibrary.Result {
+#if DEBUG
+        debugEvent?("snapshotProject")
+#endif
+        return await saved.project(excluding: ids)
+    }
+
+    private func synchronize(_ saved: CleanupSavedLibrary, delta: CleanupDelta, assets: LibraryAssets,
                              prefix: String, lease: Lease) async -> CleanupSavedLibrary? {
         guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
+        let changed = delta.touched
         var changes = changed
         for entry in saved.entries.values where !entry.analyzed || entry.bucket == nil || entry.asset.modificationDate == nil {
             changes.insert(entry.asset.id)
         }
-        let positions = changes.isEmpty ? [:] : assets.positions(of: Array(changes))
+        let removal = changes.count == changed.count && saved.canRemoveOnly(delta, prefix: prefix, count: assets.count)
+        let positions = changes.isEmpty || removal ? [:] : assets.positions(of: Array(changes))
         var dirty = Set(changes.map { prefix + $0 })
         let remaining = saved.ids.filter { !dirty.contains($0) }
         guard remaining.count + positions.count == assets.count, Set(positions.values).count == positions.count,
               positions.allSatisfy({ (0..<assets.count).contains($0.key) && changes.contains($0.value) }) else { return nil }
-        let before = await saved.project()
+        let before = await project(saved)
         guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
         for (id, entry) in saved.entries where entry.retryPair { dirty.insert(id) }
         dirty.formUnion(before.needsDigest)
@@ -720,7 +729,7 @@ extension CleanupRun {
 
         // Exclude edited, hidden and removed assets before exposing any prior
         // group. This preview cannot authorize a review decision or deletion.
-        let preview = await saved.project(excluding: dirty)
+        let preview = await project(saved, excluding: dirty)
         guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
         restoring = true
         adopt(preview, matches: saved.matches.filter { !dirty.contains($0.a) && !dirty.contains($0.b) })
@@ -730,8 +739,12 @@ extension CleanupRun {
         update?(true)
 
         var next = saved
-        var unchanged = remaining.makeIterator()
-        next.ids = (0..<assets.count).compactMap { i in positions[i].map { prefix + $0 } ?? unchanged.next() }
+        if positions.isEmpty {
+            next.ids = remaining
+        } else {
+            var unchanged = remaining.makeIterator()
+            next.ids = (0..<assets.count).compactMap { i in positions[i].map { prefix + $0 } ?? unchanged.next() }
+        }
         for raw in changes {
             next.entries.removeValue(forKey: prefix + raw)
             next.videoIDs.remove(prefix + raw)
@@ -762,7 +775,15 @@ extension CleanupRun {
             history.orderTies(&items)
             next.orderPhotos(items, prefix: prefix)
         }
-        var after = await next.project()
+        // A removed separator may join date ties. Reuse the preview only if
+        // it contains every survivor in final order and has no pending work.
+        var after: CleanupSavedLibrary.Result
+        if removal, dirty.count == changed.count, before.needsDigest.isEmpty, !before.ambiguous,
+           preview.needsDigest.isEmpty, !preview.ambiguous, next.ids == remaining {
+            after = preview
+        } else {
+            after = await project(next)
+        }
         if !after.needsDigest.isEmpty {
             for id in after.needsDigest {
                 guard await waitForBackgroundBudget(), await ready(), activeLease === lease, let photo = after.photos[id],
@@ -776,8 +797,11 @@ extension CleanupRun {
                     pending.append(.init(id: cacheID, version: photo.key.version, data: Data(digest.utf8)))
                 }
             }
-            after = await next.project()
+            after = await project(next)
         }
+#if DEBUG
+        debugEvent?("snapshotQueries")
+#endif
         guard await ready(), activeLease === lease,
               let queries = await next.queries(previous: saved, before: before, after: after, changed: dirty) else { return nil }
         let visual = CleanupVisualEngine()
@@ -796,6 +820,9 @@ extension CleanupRun {
             for peer in query.peers.union([id]) where peer == id || !restored.contains(peer) {
                 guard let photo = after.photos[peer] else { return nil }
                 let version = Self.featureVersion(photo)
+#if DEBUG
+                debugEvent?("snapshotFeatureRead")
+#endif
                 guard let data = await load(id: peer, version: version, lease: lease),
                       let features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data) else { return nil }
                 if peer == id { current = features }
@@ -803,6 +830,9 @@ extension CleanupRun {
             }
             guard let current, let photo = after.photos[id] else { return nil }
             let photos = after.photos
+#if DEBUG
+            debugEvent?("snapshotCompare")
+#endif
             let result = await visual.compare(id: id, features: current, hits: query.hits, nearby: query.nearby) { [weak self] key, size in
                 guard let self, await self.ready() else { return nil }
                 return await photos[key]?.image(size, provider: self.source.provider)
