@@ -931,6 +931,21 @@ enum ThumbnailGallerySelfTest {
         source.permission = .denied
         source.changed?()
         check(!photos.gallery.active, "permission loss clears gallery")
+
+        let replacementSource = FakeLibrary()
+        let replacement = SystemPhotoLibraryViewController(source: replacementSource)
+        owner.contentViewController = replacement
+        replacementSource.loads.last?.finish([], FakeAssets(count: 3))
+        replacement.toggleThumbnailGallery(nil)
+        let files = ["Mark-1.jpg", "Mark-2.jpg"].map { markDir.appendingPathComponent($0) }
+        owner.open(urls: files)
+        check(owner.contentViewController === replacement && replacement.gallery.active,
+              "the library stays visible while the folder is prepared asynchronously")
+        for _ in 0..<200 where owner.contentViewController === replacement {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let opened = owner.contentViewController as? ViewerViewController
+        check(Set(opened?.actionURLs ?? []) == Set(files), "opening a folder from Photos preserves multiple selections")
     }
 }
 #endif
