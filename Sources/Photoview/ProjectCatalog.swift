@@ -111,24 +111,33 @@ struct DeskPhoto {
 
     var isCurrent: Bool { stamp != nil && FolderWatcher.stamp(of: url) == stamp }
 
-    static func scan(_ folder: URL) throws -> [DeskPhoto] {
+    static func scan(_ folder: URL, list: (URL, [URLResourceKey]) throws -> [URL] = {
+        try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: $1, options: .skipsHiddenFiles)
+    }) throws -> [DeskPhoto] {
+        try Task.checkCancellation()
         guard try DeskProject.reference(folder).path == folder.path else { throw CocoaError(.fileReadNoPermission) }
-        let files = try FileManager.default.contentsOfDirectory(at: folder,
-            includingPropertiesForKeys: FolderModel.openEnumerationKeys(for: folder), options: .skipsHiddenFiles)
-        guard files.contains(where: { ImageLoader.isSupportedExtension($0.lastPathComponent) }) else { return [] }
-        let regularFiles = Set(files.compactMap { file -> URL? in
-            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-            return file.standardizedFileURL
-        })
+        let files = try list(folder, FolderModel.openEnumerationKeys(for: folder) + [.isRegularFileKey])
+        try Task.checkCancellation()
+        var regularFiles = Set<String>()
+        for (index, file) in files.enumerated() {
+            if index.isMultiple(of: 128) { try Task.checkCancellation() }
+            let name = file.lastPathComponent
+            guard ImageLoader.isSupportedExtension(name),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            regularFiles.insert(name)
+        }
+        guard !regularFiles.isEmpty else { return [] }
+        try Task.checkCancellation()
         let model = FolderModel()
         model.open(url: folder, listedEntries: files)
+        try Task.checkCancellation()
         guard model.folderURL == folder, FileManager.default.isReadableFile(atPath: folder.path) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
         var photos: [DeskPhoto] = []
         for item in model.items where !Video.isVideo(item.url) {
             try Task.checkCancellation()
-            guard regularFiles.contains(item.url.standardizedFileURL) else { continue }
+            guard regularFiles.contains(item.url.lastPathComponent) else { continue }
             let sidecar = model.xmpFiles[Rating.sidecarStem(for: item.url)]
             let stars = autoreleasepool {
                 Rating.readBoth(item.url, hasSidecar: sidecar != nil && model.allowsSidecar(for: item.url), sidecar: sidecar).rating
