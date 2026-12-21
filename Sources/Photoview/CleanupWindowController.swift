@@ -1027,13 +1027,14 @@ private final class CleanupPanel: NSWindow {
     }
 
     func submittingDeletion() {
-        guard deletionInProgress else { return }
+        deletionInProgress = true
         verificationTask = nil
         updatePauseButton(idle: false)
         progress.isHidden = true
         status.stringValue = cleanupText("deletionWaiting")
         status.toolTip = status.stringValue
         status.setAccessibilityHelp(status.stringValue)
+        layoutNavigation()
     }
 
     func endDeletionProgress() {

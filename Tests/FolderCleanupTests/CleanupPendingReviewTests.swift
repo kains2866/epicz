@@ -33,6 +33,7 @@ import XCTest
         var bytes = "original"
         var writes = [[String]]()
         var onRead: ((String) -> Void)?
+        var beforeIdentity: ((String) async -> Void)?
         var reads: Reads?
         var filenames = 0
         func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
@@ -54,6 +55,7 @@ import XCTest
         }
         func reviewCandidate(for item: LibraryImageItem) async -> String? { "photo" }
         func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+            await beforeIdentity?(item.id)
             await reads?.read()
             guard !unavailable.contains(item.id) else { return nil }
             let digest = SHA256.hash(data: Data(bytes.utf8))
@@ -509,6 +511,103 @@ import XCTest
         let retried = await submit(run, decisions, rows) { _ in true }
         XCTAssertEqual(retried.count, 6)
         XCTAssertEqual(source.writes.count, 1)
+    }
+
+    func testLateCancelledRecheckDoesNotClearReplacementTask() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 2, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, [0])
+        let rows = try await resolve(run, decisions)
+        var firstEntered: CheckedContinuation<Void, Never>?
+        var releaseFirst: CheckedContinuation<Void, Never>?
+        var secondEntered: CheckedContinuation<Void, Never>?
+        var releaseSecond: CheckedContinuation<Void, Never>?
+        var pass = 0
+        source.beforeIdentity = { _ in
+            pass += 1
+            if pass == 1 {
+                await withCheckedContinuation { continuation in
+                    releaseFirst = continuation
+                    firstEntered?.resume()
+                    firstEntered = nil
+                }
+            } else if pass == 2 {
+                await withCheckedContinuation { continuation in
+                    releaseSecond = continuation
+                    secondEntered?.resume()
+                    secondEntered = nil
+                }
+            }
+        }
+        var firstTask: Task<Void, Never>?
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in true }, started: { firstTask = $0 },
+            submitting: { XCTFail("Cancelled first recheck submitted") }) { _, _ in }
+        await withCheckedContinuation { continuation in
+            if releaseFirst != nil { continuation.resume() } else { firstEntered = continuation }
+        }
+        run.pendingReview.cancel()
+        source.beforeIdentity = nil
+        _ = try await resolve(run, decisions)
+        source.beforeIdentity = { _ in
+            pass += 1
+            if pass == 2 {
+                await withCheckedContinuation { continuation in
+                    releaseSecond = continuation
+                    secondEntered?.resume()
+                    secondEntered = nil
+                }
+            }
+        }
+        var secondTask: Task<Void, Never>?
+        var secondCompleted = false
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in true }, started: { secondTask = $0 },
+            submitting: { XCTFail("Cancelled replacement recheck submitted") }) { ids, message in
+                secondCompleted = true
+                XCTAssertTrue(ids.isEmpty)
+                XCTAssertNil(message)
+            }
+        await withCheckedContinuation { continuation in
+            if releaseSecond != nil { continuation.resume() } else { secondEntered = continuation }
+        }
+        releaseFirst?.resume()
+        releaseFirst = nil
+        await firstTask?.value
+        var reentrantConfirmed = false
+        var reentrantMessage: String?
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in reentrantConfirmed = true; return true }) { _, message in
+                reentrantMessage = message
+            }
+        XCTAssertFalse(reentrantConfirmed, "Late exit of a cancelled recheck must not clear the replacement task")
+        XCTAssertEqual(reentrantMessage, cleanupText("changed"))
+        run.pendingReview.cancel()
+        XCTAssertEqual(secondTask?.isCancelled, true, "Cancellation must still reach the replacement recheck")
+        releaseSecond?.resume()
+        releaseSecond = nil
+        await secondTask?.value
+        XCTAssertTrue(secondCompleted)
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
+    func testAreCurrentAndReviewVersionsRejectEmptyDuplicateAndDeniedInputs() throws {
+        let source = try Source()
+        let item = LibraryImageItem(id: "0", pixelSize: CGSize(width: 64, height: 64), modificationDate: stamp)
+        let emptyID = LibraryImageItem(id: "", pixelSize: CGSize(width: 64, height: 64), modificationDate: stamp)
+        XCTAssertFalse(source.areCurrent([]))
+        XCTAssertFalse(source.areCurrent([emptyID]))
+        XCTAssertFalse(source.areCurrent([item, item]))
+        XCTAssertTrue(source.areCurrent([item]))
+        XCTAssertFalse(LibraryReviewVersions(items: []).matches(source))
+        XCTAssertFalse(LibraryReviewVersions(items: [item, item]).matches(source))
+        XCTAssertTrue(LibraryReviewVersions(items: [item]).matches(source))
+        source.permission = .denied
+        XCTAssertFalse(source.areCurrent([item]))
+        XCTAssertFalse(LibraryReviewVersions(items: [item]).matches(source))
     }
 
     func testBatchVerificationOverlapsReadsWithoutFetchingDisplayNames() async throws {

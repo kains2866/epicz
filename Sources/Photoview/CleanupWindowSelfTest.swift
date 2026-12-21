@@ -849,6 +849,39 @@ import PhotoKitProtocolCore
               "successful retry clears the failure and remaining groups support further review")
         deletion.finish(nil)
         check(reportedChange, "closing still refreshes the viewer")
+        do {
+            let scopedSource = SearchFakeLibrary()
+            scopedSource.cleanupNamespace = "fixture"
+            scopedSource.analysisResult = image
+            scopedSource.identity = library.identity
+            let scopedDeletion = PendingDeletionProbe()
+            scopedDeletion.simulateSuccess = true
+            scopedSource.deletionProvider = scopedDeletion
+            let scopedAlbum = LibraryAlbum(id: "album-1", title: "Trip", membership: [.remove])
+            let scopedWindow = CleanupWindowController(parent: parent, source: .photos(scopedSource, liveAssets(2, 1, []), scopedAlbum.title, scopedAlbum, false)) { _ in }
+            scopedWindow.present()
+            await waitForChange { scopedWindow.run?.finished == true }
+            guard let scopedKey = scopedWindow.run?.photos["photos:fixture:1"]?.key, let scopedStore = scopedWindow.decisions else { return 1 }
+            do { try scopedStore.setStaged(true, for: [scopedKey]) } catch { return 1 }
+            scopedWindow.section = .pending
+            scopedWindow.refresh()
+            var sawAlbumWaiting = false
+            scopedDeletion.beforeFailure = {
+                sawAlbumWaiting = scopedWindow.debugProgressText == cleanupText("deletionWaiting")
+            }
+            let acceptScopedDeletion = Timer(timeInterval: 0.05, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+                }
+            }
+            RunLoop.main.add(acceptScopedDeletion, forMode: .modalPanel)
+            scopedWindow.debugTrash()
+            acceptScopedDeletion.invalidate()
+            await waitForChange { !scopedWindow.checking }
+            check(scopedDeletion.calls == 1 && sawAlbumWaiting && scopedWindow.debugProgressText != cleanupText("deletionWaiting"),
+                  "album-scoped Photos deletion shows and clears the waiting status without local verification")
+            scopedWindow.finish(nil)
+        }
         let expiring = SearchFakeLibrary()
         expiring.cleanupNamespace = "fixture"
         let expired = liveAssets(1, 1, [])

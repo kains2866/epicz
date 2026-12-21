@@ -19,9 +19,9 @@ struct LibraryReviewVersions {
     }
 
     func matches(check: ([LibraryImageItem], Bool) -> Bool) -> Bool {
+        guard !items.isEmpty, Set(items.map(\.id)).count == items.count else { return false }
         guard let snapshot else { return check(items, false) }
         let positions = snapshot.positions(of: items.map(\.id))
-        guard Set(items.map(\.id)).count == items.count else { return false }
         let expected = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         guard positions.count == items.count, Set(positions.values) == Set(expected.keys),
               positions.allSatisfy({ index, id in
@@ -42,6 +42,7 @@ struct LibraryReviewVersions {
     private(set) var requiresRescan = false
     private var task: Task<Void, Never>?
     private var recheck: Task<Void, Never>?
+    private var recheckToken: UUID?
     private var verified = false
     var isChecking: Bool { task != nil }
 
@@ -50,6 +51,7 @@ struct LibraryReviewVersions {
         task = nil
         recheck?.cancel()
         recheck = nil
+        recheckToken = nil
         verified = false
     }
 
@@ -271,8 +273,15 @@ struct LibraryReviewVersions {
                 (try? plan.validate(in: decisions, confirmedLast: true)) != nil
         }
         guard current() else { return reject() }
+        let token = UUID()
+        recheckToken = token
         let task = Task { [self] in
-            defer { recheck = nil }
+            defer {
+                if recheckToken == token {
+                    recheck = nil
+                    recheckToken = nil
+                }
+            }
             guard !Task.isCancelled, let before = review(), await provider.checkReviewVersions(before), current(),
                   await Self.verifyLocal(targets, run: run, provider: provider, whileCurrent: current, progress: progress),
                   !Task.isCancelled, let after = review(), await provider.checkReviewVersions(after),

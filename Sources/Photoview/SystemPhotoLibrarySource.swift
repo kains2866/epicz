@@ -339,7 +339,12 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
-    func areCurrent(_ items: [LibraryImageItem]) -> Bool { items.allSatisfy(isCurrent) }
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool {
+        guard permission == .allowed, !items.isEmpty else { return false }
+        let ids = items.map(\.id)
+        guard !ids.contains(""), Set(ids).count == ids.count else { return false }
+        return items.allSatisfy(isCurrent)
+    }
     @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool { review.matches(self) }
 
     func invalidateLoadCache() {}

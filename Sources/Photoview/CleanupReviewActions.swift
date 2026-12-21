@@ -525,7 +525,7 @@ extension CleanupWindowController {
                 guard valid, versions.count == required.count, current() else {
                     finish([], cleanupText("changed")); return
                 }
-                submittingDeletion()
+                if !albumOnly { submittingDeletion() }
                 mutation.delete(targets.compactMap(\.asset), source: provider, removingFrom: album,
                                 whileCurrent: current, uncertain: { uncertain = true }, completion: finish)
             }
