@@ -8,6 +8,19 @@ import XCTest
 @testable import Flipic
 
 @MainActor final class CleanupPendingReviewTests: XCTestCase {
+    private actor Reads {
+        var active = 0
+        var peak = 0
+        var count = 0
+        func read() async {
+            active += 1
+            peak = max(peak, active)
+            count += 1
+            try? await Task.sleep(for: .milliseconds(5))
+            active -= 1
+        }
+    }
+
     private final class Source: SystemLibraryProviding, LibraryDeletionProviding {
         var permission = LibraryPermission.allowed
         var hasLimitedAccess = false
@@ -20,6 +33,13 @@ import XCTest
         var bytes = "original"
         var writes = [[String]]()
         var onRead: ((String) -> Void)?
+        var beforeIdentity: ((String) async -> Void)?
+        var reads: Reads?
+        var filenames = 0
+        func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void) {
+            filenames += 1
+            completion(nil)
+        }
         let image: CGImage
 
         init() throws {
@@ -35,6 +55,8 @@ import XCTest
         }
         func reviewCandidate(for item: LibraryImageItem) async -> String? { "photo" }
         func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? {
+            await beforeIdentity?(item.id)
+            await reads?.read()
             guard !unavailable.contains(item.id) else { return nil }
             let digest = SHA256.hash(data: Data(bytes.utf8))
             return LibraryResourceIdentity([LibraryResourceFingerprint(type: 1, format: "png", digest: digest)])
@@ -238,7 +260,9 @@ import XCTest
             return true
         }
         XCTAssertTrue(result.isEmpty && source.writes.isEmpty)
-        XCTAssertEqual(reads, ["0", "1", "2", "3", "4"])
+        // Concurrent reads may start out of order. The review list itself stays ordered.
+        XCTAssertEqual(reads.sorted(), ["0", "1", "2", "3", "4"])
+        XCTAssertEqual(run.pendingReview.order, rows)
         XCTAssertEqual(run.pendingReview.unavailable, drafts.filter { ["photos:fixture:0", "photos:fixture:4"].contains($0.id) })
         XCTAssertFalse(run.pendingReview.ready(ids: Set(rows), run: run, decisions: decisions))
         source.unavailable.remove("4")
@@ -455,6 +479,170 @@ import XCTest
                 XCTAssertTrue(run.pendingReview.unavailable.isEmpty, "A changed file is not a download failure")
             }
         }
+    }
+
+    func testCancelDuringRecheckPreservesDraftsAndAllowsRetry() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 6, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, Array(0..<6))
+        let rows = try await resolve(run, decisions)
+        let stagedKeys = decisions.staged
+        var operation: Task<Void, Never>?
+        var updates = [Int]()
+        var completions = 0
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in true }, started: { operation = $0 }, progress: { count in
+                updates.append(count)
+                if count == 2 { operation?.cancel() }
+            }, submitting: { XCTFail("Cancelled verification submitted") }) { ids, message in
+                completions += 1
+                XCTAssertTrue(ids.isEmpty)
+                XCTAssertNil(message)
+            }
+        await operation?.value
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(updates, [1, 2])
+        XCTAssertTrue(source.writes.isEmpty)
+        XCTAssertEqual(decisions.staged, stagedKeys)
+        XCTAssertTrue(run.pendingReview.unavailable.isEmpty)
+        let retried = await submit(run, decisions, rows) { _ in true }
+        XCTAssertEqual(retried.count, 6)
+        XCTAssertEqual(source.writes.count, 1)
+    }
+
+    func testLateCancelledRecheckDoesNotClearReplacementTask() async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: 2, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, [0])
+        let rows = try await resolve(run, decisions)
+        var firstEntered: CheckedContinuation<Void, Never>?
+        var releaseFirst: CheckedContinuation<Void, Never>?
+        var secondEntered: CheckedContinuation<Void, Never>?
+        var releaseSecond: CheckedContinuation<Void, Never>?
+        var pass = 0
+        source.beforeIdentity = { _ in
+            pass += 1
+            if pass == 1 {
+                await withCheckedContinuation { continuation in
+                    releaseFirst = continuation
+                    firstEntered?.resume()
+                    firstEntered = nil
+                }
+            } else if pass == 2 {
+                await withCheckedContinuation { continuation in
+                    releaseSecond = continuation
+                    secondEntered?.resume()
+                    secondEntered = nil
+                }
+            }
+        }
+        var firstTask: Task<Void, Never>?
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in true }, started: { firstTask = $0 },
+            submitting: { XCTFail("Cancelled first recheck submitted") }) { _, _ in }
+        await withCheckedContinuation { continuation in
+            if releaseFirst != nil { continuation.resume() } else { firstEntered = continuation }
+        }
+        run.pendingReview.cancel()
+        source.beforeIdentity = nil
+        _ = try await resolve(run, decisions)
+        source.beforeIdentity = { _ in
+            pass += 1
+            if pass == 2 {
+                await withCheckedContinuation { continuation in
+                    releaseSecond = continuation
+                    secondEntered?.resume()
+                    secondEntered = nil
+                }
+            }
+        }
+        var secondTask: Task<Void, Never>?
+        var secondCompleted = false
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in true }, started: { secondTask = $0 },
+            submitting: { XCTFail("Cancelled replacement recheck submitted") }) { ids, message in
+                secondCompleted = true
+                XCTAssertTrue(ids.isEmpty)
+                XCTAssertNil(message)
+            }
+        await withCheckedContinuation { continuation in
+            if releaseSecond != nil { continuation.resume() } else { secondEntered = continuation }
+        }
+        releaseFirst?.resume()
+        releaseFirst = nil
+        await firstTask?.value
+        var reentrantConfirmed = false
+        var reentrantMessage: String?
+        run.pendingReview.delete(ids: Set(rows), run: run, decisions: decisions, mutation: CleanupMutation(),
+            whileCurrent: { true }, confirm: { _ in reentrantConfirmed = true; return true }) { _, message in
+                reentrantMessage = message
+            }
+        XCTAssertFalse(reentrantConfirmed, "Late exit of a cancelled recheck must not clear the replacement task")
+        XCTAssertEqual(reentrantMessage, cleanupText("changed"))
+        run.pendingReview.cancel()
+        XCTAssertEqual(secondTask?.isCancelled, true, "Cancellation must still reach the replacement recheck")
+        releaseSecond?.resume()
+        releaseSecond = nil
+        await secondTask?.value
+        XCTAssertTrue(secondCompleted)
+        XCTAssertTrue(source.writes.isEmpty)
+    }
+
+    func testAreCurrentAndReviewVersionsRejectEmptyDuplicateAndDeniedInputs() throws {
+        let source = try Source()
+        let item = LibraryImageItem(id: "0", pixelSize: CGSize(width: 64, height: 64), modificationDate: stamp)
+        let emptyID = LibraryImageItem(id: "", pixelSize: CGSize(width: 64, height: 64), modificationDate: stamp)
+        XCTAssertFalse(source.areCurrent([]))
+        XCTAssertFalse(source.areCurrent([emptyID]))
+        XCTAssertFalse(source.areCurrent([item, item]))
+        XCTAssertTrue(source.areCurrent([item]))
+        XCTAssertFalse(LibraryReviewVersions(items: []).matches(source))
+        XCTAssertFalse(LibraryReviewVersions(items: [item, item]).matches(source))
+        XCTAssertTrue(LibraryReviewVersions(items: [item]).matches(source))
+        source.permission = .denied
+        XCTAssertFalse(source.areCurrent([item]))
+        XCTAssertFalse(LibraryReviewVersions(items: [item]).matches(source))
+    }
+
+    func testBatchVerificationOverlapsReadsWithoutFetchingDisplayNames() async throws {
+        try await measureBatch(libraryCount: 40_224, batch: 100)
+        if ProcessInfo.processInfo.environment["EPICZ_MEASURE_DELETION"] == "1" {
+            for size in [1_000, 40_224] {
+                for batch in [1, 20, 100, 500] {
+                    try await measureBatch(libraryCount: size, batch: batch)
+                }
+            }
+        }
+    }
+
+    private func measureBatch(libraryCount: Int, batch: Int) async throws {
+        let source = try Source()
+        let assets = FakeAssets(count: libraryCount, modificationDate: stamp)
+        assets.cleanupHistory = history()
+        let run = CleanupRun(.photos(source, assets, "All", nil, false), full: false, index: CleanupIndex(root: nil))
+        defer { run.cancel() }
+        let decisions = try await staged(run, Array((libraryCount - batch)..<libraryCount))
+        run.paused = true
+        run.start()
+        let rows = try await resolve(run, decisions)
+        let reads = Reads()
+        source.reads = reads
+        source.filenames = 0
+        let start = ContinuousClock.now
+        let deleted = await submit(run, decisions, rows) { _ in true }
+        let peak = await reads.peak, count = await reads.count
+        print("Synthetic \(batch)-photo verification: \(start.duration(to: .now)), peak \(peak), library \(libraryCount)")
+        XCTAssertEqual(deleted.count, batch)
+        XCTAssertEqual(source.writes.count, 1)
+        XCTAssertEqual(count, batch)
+        XCTAssertEqual(peak, min(batch, 2))
+        XCTAssertEqual(source.filenames, 0)
     }
 
     func testCompletedResultRevalidatesLocalResourcesBeforeSubmission() async throws {

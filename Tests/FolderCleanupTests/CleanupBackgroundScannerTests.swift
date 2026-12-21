@@ -2,6 +2,7 @@
 import AppKit
 import CleanupCore
 import Photos
+import SQLite3
 import XCTest
 @testable import Flipic
 
@@ -110,6 +111,46 @@ import XCTest
         XCTAssertTrue(window.debugProgressText.contains(cleanupText("backgroundSnapshot")))
     }
 
+    func testDeletingLastPhotoOnlyAdvancesCheckpointAfterPublication() async throws {
+        for fail in [true, false] {
+            let library = Library()
+            library.analysisImage = try makeImage()
+            var root: URL?
+            let scanner = try makeScanner(library, onRoot: { root = $0 })
+            let initial = assets(for: library)
+            let seed = CleanupRun(.photos(library, initial, "All", nil, false), full: false, index: scanner.index)
+            seed.start()
+            try await waitUntil("seed snapshot") { seed.finished }
+            XCTAssertTrue(seed.snapshotPersisted)
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            if fail {
+                let file = try XCTUnwrap(root).appendingPathComponent("index/index.sqlite")
+                XCTAssertEqual(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+                XCTAssertEqual(sqlite3_exec(db, """
+                    CREATE TRIGGER reject_delta BEFORE INSERT ON snapshots
+                    BEGIN SELECT RAISE(ABORT, 'synthetic publication failure'); END;
+                    """, nil, nil, nil), SQLITE_OK)
+            }
+            let empty = FakeAssets(count: 0)
+            empty.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+                libraryIdentifier: library.identifier, token: Data([2]), delta: { old in
+                    old == Data([1]) ? CleanupDelta(deleted: ["0"]) : CleanupDelta()
+                }, isCurrent: { true })
+            scanner.start(after: .zero)
+            try await supplyAssets(empty, to: library)
+            try await waitUntil("background publication") { scanner.run == nil }
+            XCTAssertEqual(scanner.statusText, cleanupText(fail ? "backgroundIndexUnavailable" : "backgroundReady"))
+            let ticket = await scanner.index.begin(namespace: "photos:\(library.identifier)")
+            let snapshot = try await scanner.index.snapshot(ticket: ticket)
+            await scanner.index.end(ticket)
+            XCTAssertEqual(snapshot?.token, Data([fail ? 1 : 2]))
+            let saved = await CleanupSavedLibrary.decode(try XCTUnwrap(snapshot).contents, prefix: "photos:\(library.identifier):")
+            XCTAssertEqual(saved?.ids.count, fail ? 1 : 0)
+            XCTAssertEqual(library.analysisRequests, ["0"])
+        }
+    }
+
     func testClosingParentReturnsTheSamePausedRunToBackground() async throws {
         let library = Library()
         library.analysisImage = try makeImage()
@@ -209,8 +250,10 @@ import XCTest
     private func makeScanner(_ library: Library,
                              enabled: @escaping @MainActor () -> Bool = { true },
                              providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
-                             availabilityRetryDelay: Duration = .seconds(1)) throws -> CleanupBackgroundScanner {
+                             availabilityRetryDelay: Duration = .seconds(1),
+                             onRoot: (URL) -> Void = { _ in }) throws -> CleanupBackgroundScanner {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        onRoot(root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let index = CleanupIndex(root: root.appendingPathComponent("index"), retention: .sevenDays,
                                  trash: { try FileManager.default.removeItem(at: $0) })

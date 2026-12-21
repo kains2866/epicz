@@ -78,6 +78,9 @@ private final class CleanupPanel: NSWindow {
     private let unavailableButton = NSButton()
     private let retryPendingButton = NSButton()
     private let pause = NSButton()
+    private var verificationTask: Task<Void, Never>?
+    private var deletionInProgress = false
+    private var nextProgressUpdate = ContinuousClock.now
     private let actions = NSPopUpButton(frame: .zero, pullsDown: true)
     private let pendingButton = NSButton()
     private let pendingTint = Theme.color(
@@ -633,6 +636,10 @@ private final class CleanupPanel: NSWindow {
                 return true
             }
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+            if event.keyCode == 53, self.verificationTask != nil {
+                self.cancelVerification()
+                return true
+            }
             if event.keyCode != 53, let first = self.window?.firstResponder,
                first is NSControl || first is NSText { return false }
             guard !self.checking, !self.mutation.isBusy, !self.refreshingLibrary else { return false }
@@ -681,11 +688,11 @@ private final class CleanupPanel: NSWindow {
         return deletionFailure + " · " + status
     }
 
-    func finishLibraryCheck(deleted: Bool = false, failure: String? = nil) {
+    func finishLibraryCheck(deleted: Bool = false, failure: String? = nil, uncertain: Bool = false) {
         // A Photos notification can arrive inside the write callback. Keep the
         // outcome separate from the status of any subsequent refresh or retry.
         if deleted || failure != nil { deletionFailure = failure }
-        guard deferredLibraryChange || deleted else { return }
+        guard deferredLibraryChange || deleted || uncertain else { return }
         deferredLibraryChange = false
         guard !detached else { return }
         recoverLibrary(deleted ? .deletion : .deferred)
@@ -993,7 +1000,62 @@ private final class CleanupPanel: NSWindow {
         if let decisions, !scan.stopped { scan.pendingReview.resolve(run: scan, decisions: decisions) }
     }
 
+    func beginVerification(_ task: Task<Void, Never>, total: Int) {
+        deletionInProgress = true
+        verificationTask = task
+        progress.isHidden = false
+        progress.maxValue = Double(total)
+        verificationProgress(0)
+        updatePauseButton(idle: false)
+        layoutNavigation()
+    }
+
+    func verificationProgress(_ count: Int) {
+        let total = Int(progress.maxValue)
+        guard let verificationTask, !verificationTask.isCancelled,
+              count == 0 || count == total || ContinuousClock.now >= nextProgressUpdate else { return }
+        nextProgressUpdate = .now.advanced(by: .milliseconds(200))
+        progress.doubleValue = Double(count)
+        status.stringValue = L10n.f("cleanup.ui.deletionVerifying", "正在核对待删除照片 %1$d / %2$d", count, total)
+        status.toolTip = status.stringValue
+        status.setAccessibilityHelp(status.stringValue)
+    }
+
+    private func cancelVerification() {
+        verificationTask?.cancel()
+        pause.isEnabled = false
+    }
+
+    func submittingDeletion() {
+        deletionInProgress = true
+        verificationTask = nil
+        updatePauseButton(idle: false)
+        progress.isHidden = true
+        status.stringValue = cleanupText("deletionWaiting")
+        status.toolTip = status.stringValue
+        status.setAccessibilityHelp(status.stringValue)
+        layoutNavigation()
+    }
+
+    func endDeletionProgress() {
+        guard deletionInProgress else { return }
+        verificationTask = nil
+        deletionInProgress = false
+        if let run { updateProgress(run) } else { progress.isHidden = true }
+        updatePauseButton(idle: false)
+    }
+
+    func removeConfirmedRows(_ ids: Set<String>) {
+        guard section == .pending else { return }
+        rows.removeAll { ids.contains($0.id) }
+        selected.subtract(ids)
+        counts[.pending] = rows.count
+        pendingSize = nil
+        if let run, let decisions { showGrid(run, decisions) }
+    }
+
     func updateProgress(_ scan: CleanupRun) {
+        guard !deletionInProgress else { return }
         let count = scan.completed
         progress.maxValue = Double(max(1, scan.total))
         progress.doubleValue = Double(count)
@@ -1028,7 +1090,9 @@ private final class CleanupPanel: NSWindow {
                   backgroundSnapshot || scan.snapshotPersisted {
             parts.append(cleanupText("backgroundSnapshot"))
         } else if let changes = scan.refreshedCount {
-            if scan.finished {
+            if scan.finished && !scan.snapshotPersisted {
+                parts.append(L10n.f("cleanup.scanned", "已检查 %d 张，用时 %d 秒", count, scan.elapsedSeconds))
+            } else if scan.finished {
                 parts.append(L10n.f("cleanup.ui.synced", "已同步 %d 项变更", changes))
             } else if showsBackgroundProgress {
                 parts.append(L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes))
@@ -1077,6 +1141,8 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func togglePause() {
+        if verificationTask != nil { cancelVerification(); return }
+        guard !checking, !mutation.isBusy else { return }
         guard !pausedForChange, !stale, let run, !isScanFinished else { restart(); return }
         run.paused.toggle()
         updateProgress(run)
@@ -1480,6 +1546,15 @@ private final class CleanupPanel: NSWindow {
         }
     }
 
+    private func updatePauseButton(idle: Bool) {
+        let verifying = verificationTask != nil
+        pause.identifier = verifying ? .init("cleanup.cancelVerification") : nil
+        pause.title = cleanupText(verifying ? "cancelVerification" : pausedForChange ? "resume" : isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
+        pause.setAccessibilityLabel(pause.title)
+        pause.toolTip = pause.title
+        pause.isEnabled = verifying ? verificationTask?.isCancelled == false : idle && (run != nil || stale)
+    }
+
     func controls() {
         updateReviewSummary()
         layoutNavigation()
@@ -1519,10 +1594,7 @@ private final class CleanupPanel: NSWindow {
         empty.isHidden = !rows.isEmpty || inGroup
         empty.stringValue = emptyText
         if let run, run.stopped { updateProgress(run) }
-        pause.title = cleanupText(pausedForChange ? "resume" : isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
-        pause.setAccessibilityLabel(pause.title)
-        pause.toolTip = pause.title
-        pause.isEnabled = idle && (run != nil || stale)
+        updatePauseButton(idle: idle)
         scope.isEnabled = idle && initial.canExpand
         sectionButton.isEnabled = idle
         primary.isHidden = inGroup
@@ -1617,6 +1689,7 @@ private final class CleanupPanel: NSWindow {
     @objc func parentClosed() {
         guard !detached, onClose != nil else { return }
         detached = true
+        verificationTask?.cancel()
         generation = UUID()
         parent = nil
         // The viewer can release this controller before an in-flight review write finishes.

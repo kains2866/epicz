@@ -2069,3 +2069,6 @@ Arrastra una carpeta o imagen para abrir";
 "timeline.unknownDate" = "Fecha desconocida";
 "photoLibrary.unknownDate" = "Fecha desconocida";
 "folder.offline" = "Unidad desconectada. Vuelve a conectarla o abre otra carpeta.";
+"cleanup.ui.deletionVerifying" = "Verificando fotos para eliminar %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Esperando la respuesta de Fotos a la solicitud de eliminación…";
+"cleanup.ui.cancelVerification" = "Cancelar verificación";

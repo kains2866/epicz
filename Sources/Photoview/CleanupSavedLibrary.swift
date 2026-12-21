@@ -41,6 +41,16 @@ struct CleanupSavedLibrary: Codable, Sendable {
     var entries = [String: Entry]()
     var matches = [CleanupMatch]()
 
+    /// A complete deletion history can supply the final membership without
+    /// fetching missing assets. Unknown IDs and outstanding reads use reconciliation.
+    func canRemoveOnly(_ delta: CleanupDelta, prefix: String, count: Int) -> Bool {
+        guard delta.onlyDeletes, ids.count - delta.deleted.count == count else { return false }
+        return delta.deleted.allSatisfy { raw in
+            let id = prefix + raw
+            return entries[id] != nil || videoIDs.contains(id)
+        }
+    }
+
     mutating func orderPhotos(_ items: [LibraryImageItem], prefix: String) {
         var photos = items.makeIterator()
         for index in ids.indices where !videoIDs.contains(ids[index]) {

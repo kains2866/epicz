@@ -135,6 +135,36 @@ final class CleanupHistoryTests: XCTestCase {
         XCTAssertEqual(ids, ["a", "b", "c", "d"])
     }
 
+    func testOnlyCompleteDeletionHistoryQualifiesAndCategoriesNeverCancel() async throws {
+        let library = Library()
+        let history = try XCTUnwrap(library.snapshot())
+        let previous = try library.checkpoint()
+        let unchanged = await history.delta(history.token)
+        XCTAssertEqual(unchanged?.onlyDeletes, false)
+        library.changes = [Change(token: NSUUID(), deleted: ["a"])]
+        let partial = await history.delta(previous)
+        XCTAssertNil(partial)
+        library.changes += [Change(token: library.head, deleted: ["b"]), Change(token: NSUUID(), inserted: ["later"])]
+        let pure = await history.delta(previous)
+        XCTAssertEqual(pure?.deleted, ["a", "b"])
+        XCTAssertEqual(pure?.onlyDeletes, true)
+        for inserted in ["a", "new"] {
+            library.changes[1] = Change(token: library.head, inserted: [inserted], deleted: ["b"])
+            let mixed = await history.delta(previous)
+            XCTAssertEqual(mixed?.onlyDeletes, false)
+            XCTAssertEqual(mixed?.inserted, [inserted])
+            XCTAssertEqual(mixed?.deleted, ["a", "b"])
+        }
+        library.changes = [Change(token: NSUUID(), updated: ["a"]), Change(token: library.head, deleted: ["a"])]
+        let edited = await history.delta(previous)
+        XCTAssertEqual(edited?.onlyDeletes, false)
+        XCTAssertEqual(edited?.updated, ["a"])
+        XCTAssertEqual(edited?.touched, ["a"])
+        library.identifier = "other"
+        let switched = await history.delta(previous)
+        XCTAssertNil(switched)
+    }
+
     func testUnprovenCoverageNeverLooksUnchanged() async throws {
         let library = Library()
         let history = try XCTUnwrap(library.snapshot())

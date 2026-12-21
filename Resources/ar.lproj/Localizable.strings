@@ -2069,3 +2069,6 @@ Return  إعادة تسمية الصورة الحالية
 "timeline.unknownDate" = "تاريخ غير معروف";
 "photoLibrary.unknownDate" = "تاريخ غير معروف";
 "folder.offline" = "انقطع اتصال محرك الأقراص. أعد توصيله أو افتح مجلدًا آخر.";
+"cleanup.ui.deletionVerifying" = "جارٍ التحقق من الصور المراد حذفها %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "في انتظار رد تطبيق الصور على طلب الحذف…";
+"cleanup.ui.cancelVerification" = "إلغاء التحقق";

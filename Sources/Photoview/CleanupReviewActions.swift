@@ -435,23 +435,30 @@ extension CleanupWindowController {
             return Set(self.rows.flatMap(\.ids)) == ids
         }
         let revision = mutation.fileRevision
+        var uncertain = false
         let finish: (Set<String>, String?) -> Void = { [weak self] succeeded, message in
             guard let self else { return }
+            endDeletionProgress()
             checking = false
             defer { closeIfDetached() }
-            if !succeeded.isEmpty || mutation.fileRevision != revision {
+            if uncertain || !succeeded.isEmpty || mutation.fileRevision != revision {
                 changed = true
                 if files || albumOnly { invalidate() }
             }
             if !run.pendingReview.unavailable.isEmpty, self.run === run, !stale {
                 updateProgress(run)
             } else if let message { notice.stringValue = message; notice.toolTip = message }
+            var failure = files || !run.pendingReview.unavailable.isEmpty ? nil : message
             if !succeeded.isEmpty {
                 let keys = Set(targets.filter { succeeded.contains($0.asset?.id ?? $0.id) }.map(\.key))
-                do { try decisions.finishDeletion(of: keys) } catch { invalidate(message: cleanupText("error")); return }
+                do { try decisions.finishDeletion(of: keys) } catch {
+                    guard !files, !albumOnly else { invalidate(message: cleanupText("error")); return }
+                    failure = cleanupText("error")
+                }
+                if !files, !albumOnly, self.run === run { removeConfirmedRows(Set(keys.map(\.id))) }
             }
             finishLibraryCheck(deleted: !files && !albumOnly && !succeeded.isEmpty,
-                               failure: files || !run.pendingReview.unavailable.isEmpty ? nil : message)
+                               failure: failure, uncertain: uncertain)
             refresh()
         }
         if !run.finished {
@@ -459,13 +466,15 @@ extension CleanupWindowController {
             run.pendingReview.delete(ids: ids, run: run, decisions: decisions, mutation: mutation,
                 whileCurrent: sameQueue, confirm: { plan in
                     confirm(plan, title: title, warning: warning, run: run, destructive: true, final: true)
-                }, completion: finish)
+                }, started: { beginVerification($0, total: targets.count) }, progress: verificationProgress,
+                submitting: submittingDeletion, uncertain: { uncertain = true }, completion: finish)
             return
         }
         let plan = deletionPlan(ids: ids, final: true, run: run, decisions: decisions)
         let required = ids.union(run.deletionPeers(of: ids))
+        let versions = required.compactMap { run.photos[$0]?.asset }
         func photosCurrent(_ provider: SystemLibraryProviding) -> Bool {
-            required.allSatisfy { run.photos[$0]?.asset.map(provider.isCurrent) == true }
+            versions.count == required.count && provider.areCurrent(versions)
         }
         guard plan.keys.count == ids.count, plan.keys == Set(targets.map(\.key)),
               run.source.provider.map(photosCurrent) ?? true, run.historyCurrent else {
@@ -480,7 +489,9 @@ extension CleanupWindowController {
                 (try? plan.validate(in: decisions, confirmedLast: plan.requiresConfirmation)) != nil
         }
         guard current() else { finish([], cleanupText("changed")); return }
-        Task {
+        let verify = !albumOnly && CleanupPendingReview.fullLibrary(run)
+        let task = Task {
+            guard !Task.isCancelled else { finish([], nil); return }
             guard current() else { finish([], cleanupText("changed")); return }
             switch run.source {
             case let .folder(folder):
@@ -503,16 +514,23 @@ extension CleanupWindowController {
                 }
                 mutation.trash(urls, known: known, expected: expected, whileCurrent: current, completion: finish)
             case let .photos(provider, _, _, _, _):
-                if !albumOnly, CleanupPendingReview.fullLibrary(run),
-                   !(await CleanupPendingReview.verifyLocal(targets, run: run, provider: provider, whileCurrent: current)) {
+                if verify {
+                    guard await CleanupPendingReview.verifyLocal(targets, run: run, provider: provider,
+                                                                 whileCurrent: current, progress: verificationProgress) else {
+                        finish([], Task.isCancelled ? nil : cleanupText("changed")); return
+                    }
+                }
+                let valid = await provider.checkReviewVersions(LibraryReviewVersions(items: versions))
+                guard !Task.isCancelled else { finish([], nil); return }
+                guard valid, versions.count == required.count, current() else {
                     finish([], cleanupText("changed")); return
                 }
-                guard photosCurrent(provider), current() else {
-                    finish([], cleanupText("changed")); return
-                }
-                mutation.delete(targets.compactMap(\.asset), source: provider, removingFrom: album, whileCurrent: current, completion: finish)
+                if !albumOnly { submittingDeletion() }
+                mutation.delete(targets.compactMap(\.asset), source: provider, removingFrom: album,
+                                whileCurrent: current, uncertain: { uncertain = true }, completion: finish)
             }
         }
+        if verify { beginVerification(task, total: targets.count) }
     }
 
     var canUndo: Bool {

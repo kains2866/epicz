@@ -2069,3 +2069,6 @@ Déposez un dossier ou une image pour ouvrir";
 "timeline.unknownDate" = "Date inconnue";
 "photoLibrary.unknownDate" = "Date inconnue";
 "folder.offline" = "Disque déconnecté. Reconnectez-le ou ouvrez un autre dossier.";
+"cleanup.ui.deletionVerifying" = "Vérification des photos à supprimer %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "En attente de la réponse de Photos à la demande de suppression…";
+"cleanup.ui.cancelVerification" = "Annuler la vérification";

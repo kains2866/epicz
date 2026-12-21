@@ -2069,3 +2069,6 @@ Return  表示中の画像を名称変更
 "timeline.unknownDate" = "不明な日付";
 "photoLibrary.unknownDate" = "不明な日付";
 "folder.offline" = "ドライブが切断されました。再接続するか、別のフォルダを開いてください。";
+"cleanup.ui.deletionVerifying" = "削除する写真を確認中 %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "削除リクエストに対する「写真」の応答を待っています…";
+"cleanup.ui.cancelVerification" = "確認を中止";

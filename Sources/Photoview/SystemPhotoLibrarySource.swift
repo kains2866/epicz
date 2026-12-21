@@ -223,12 +223,23 @@ enum LibraryImageStatus: Equatable {
     }
 }
 
+/// Preserve every category seen through the snapshot, including a deletion
+/// followed by a restore of the same identifier.
+struct CleanupDelta: Sendable {
+    var inserted = Set<String>()
+    var updated = Set<String>()
+    var deleted = Set<String>()
+    var touched: Set<String> { inserted.union(updated).union(deleted) }
+    var onlyDeletes: Bool { !deleted.isEmpty && inserted.isEmpty && updated.isEmpty }
+}
+
 struct CleanupHistory: Sendable {
     let scope: String
     let libraryIdentifier: String
     let token: Data
-    /// IDs touched after the supplied checkpoint through this snapshot, or nil for incomplete history.
-    let changes: @Sendable (Data) async -> Set<String>?
+    /// Changes after the supplied checkpoint through this snapshot, or nil for incomplete history.
+    let delta: @Sendable (Data) async -> CleanupDelta?
+    func changes(_ checkpoint: Data) async -> Set<String>? { await delta(checkpoint)?.touched }
     let isCurrent: @Sendable () -> Bool
     var dateSort: LibrarySortOrder? = nil
 
@@ -295,6 +306,8 @@ protocol SystemLibraryProviding: AnyObject {
     var deletionProvider: LibraryDeletionProviding? { get }
     var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
@@ -326,6 +339,14 @@ protocol SystemLibraryProviding: AnyObject {
 }
 
 extension SystemLibraryProviding {
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool {
+        guard permission == .allowed, !items.isEmpty else { return false }
+        let ids = items.map(\.id)
+        guard !ids.contains(""), Set(ids).count == ids.count else { return false }
+        return items.allSatisfy(isCurrent)
+    }
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool { review.matches(self) }
+
     func invalidateLoadCache() {}
 
     func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
@@ -421,6 +442,15 @@ extension PhotoKitAccess {
 }
 
 extension CleanupHistory {
+    // A union-only source has no evidence that any identifier was deleted.
+    init(scope: String, libraryIdentifier: String, token: Data,
+         changes: @escaping @Sendable (Data) async -> Set<String>?, isCurrent: @escaping @Sendable () -> Bool,
+         dateSort: LibrarySortOrder? = nil) {
+        self.init(scope: scope, libraryIdentifier: libraryIdentifier, token: token, delta: { checkpoint in
+            await changes(checkpoint).map { CleanupDelta(updated: $0) }
+        }, isCurrent: isCurrent, dateSort: dateSort)
+    }
+
     static func allPhotos<Token: NSObject & NSSecureCoding & Sendable, Changes: Sequence>(
         sort: LibrarySortOrder, authorizedIdentifier: @escaping @Sendable () -> String?,
         currentToken: @escaping @Sendable () -> Token,
@@ -438,22 +468,22 @@ extension CleanupHistory {
         let direction = sort.reversed ? "reverse" : "forward"
         let locale = sort.key == .name ? ":\(Locale.current.identifier)" : ""
         let scope = "all:\(sort.key.rawValue):\(direction)\(locale)"
-        return Self(scope: scope, libraryIdentifier: identifier, token: data, changes: { checkpoint in
+        return Self(scope: scope, libraryIdentifier: identifier, token: data, delta: { checkpoint in
             guard !Task.isCancelled,
                   let previous = try? NSKeyedUnarchiver.unarchivedObject(ofClass: Token.self, from: checkpoint),
                   authorizedIdentifier() == identifier else { return nil }
-            if previous == snapshot { return [] }
-            var ids = Set<String>()
+            if previous == snapshot { return CleanupDelta() }
+            var delta = CleanupDelta()
             do {
                 for change in try fetch(previous) {
                     guard !Task.isCancelled else { return nil }
                     let batch = try details(change)
-                    ids.formUnion(batch.inserted)
-                    ids.formUnion(batch.updated)
-                    ids.formUnion(batch.deleted)
+                    delta.inserted.formUnion(batch.inserted)
+                    delta.updated.formUnion(batch.updated)
+                    delta.deleted.formUnion(batch.deleted)
                     // The library may already contain transactions newer than the asset fetch.
                     if batch.token == snapshot {
-                        return !Task.isCancelled && authorizedIdentifier() == identifier ? ids : nil
+                        return !Task.isCancelled && authorizedIdentifier() == identifier ? delta : nil
                     }
                 }
             } catch { return nil }
@@ -896,6 +926,24 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     func cleanupLoader() -> SystemPhotoLibrarySource { SystemPhotoLibrarySource(access: access) }
 
     func isCurrent(_ item: LibraryImageItem) -> Bool { currentAsset(for: item, using: access) != nil }
+
+    func areCurrent(_ items: [LibraryImageItem]) -> Bool {
+        checkedAssets(items, operation: nil) != nil
+    }
+
+    @MainActor func checkReviewVersions(_ review: LibraryReviewVersions) async -> Bool {
+        // Only native, immutable PhotoKit snapshots can leave the main actor.
+        guard review.snapshot == nil || review.snapshot is PhotoSnapshot else { return review.matches(self) }
+        return await withCheckedContinuation { continuation in
+            let work = DispatchWorkItem { [access] in
+                let valid = review.matches { items, deleting in
+                    Self.checkedAssets(items, operation: deleting ? .delete : nil, access: access) != nil
+                }
+                continuation.resume(returning: valid)
+            }
+            galleryValidation.async(execute: work)
+        }
+    }
 
     // A local-identifier fetch can block. Preserve draft/final order off the UI thread.
     private let galleryValidation = DispatchQueue(label: "epicz.gallery.validation", qos: .userInitiated)
@@ -1361,8 +1409,12 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         checkedAssets(items, operation: operation) != nil
     }
 
-    private func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation) -> [PHAsset]? {
-        guard permission == .allowed, !items.isEmpty else { return nil }
+    private func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation?) -> [PHAsset]? {
+        Self.checkedAssets(items, operation: operation, access: access)
+    }
+
+    private static func checkedAssets(_ items: [LibraryImageItem], operation: PHAssetEditOperation?, access: PhotoKitAccess) -> [PHAsset]? {
+        guard LibraryPermission(access.status) == .allowed, !items.isEmpty else { return nil }
         let ids = items.map(\.id)
         guard !ids.contains(""), Set(ids).count == ids.count else { return nil }
         let fetched = access.assets(ids: ids)
@@ -1370,7 +1422,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         var byID = [String: PHAsset]()
         for index in 0..<fetched.count {
             let asset = fetched.object(at: index)
-            guard !asset.isHidden, asset.canPerform(operation) else { return nil }
+            guard !asset.isHidden, asset.mediaType == .image || asset.mediaType == .video else { return nil }
+            if let operation, !asset.canPerform(operation) { return nil }
             if operation == .content {
                 guard asset.mediaType == .image, asset.playbackStyle == .image, !asset.mediaSubtypes.contains(.photoLive) else { return nil }
             }
@@ -1381,7 +1434,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             guard let asset = byID[item.id], LibraryImageItem(asset: asset) == item else { return nil }
             ordered.append(asset)
         }
-        return permission == .allowed ? ordered : nil
+        return LibraryPermission(access.status) == .allowed ? ordered : nil
     }
 
     func performProductionWrite(items: [LibraryImageItem], completion: @escaping (Bool) -> Void,

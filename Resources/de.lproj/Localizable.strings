@@ -2069,3 +2069,6 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "timeline.unknownDate" = "Unbekanntes Datum";
 "photoLibrary.unknownDate" = "Unbekanntes Datum";
 "folder.offline" = "Laufwerk getrennt. Verbinde es erneut oder öffne einen anderen Ordner.";
+"cleanup.ui.deletionVerifying" = "Zu löschende Fotos werden geprüft %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Warten auf die Antwort von „Fotos“ zur Löschanfrage…";
+"cleanup.ui.cancelVerification" = "Prüfung abbrechen";

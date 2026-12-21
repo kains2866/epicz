@@ -2069,3 +2069,6 @@ Kéo thư mục hoặc ảnh vào để mở";
 "timeline.unknownDate" = "Ngày không xác định";
 "photoLibrary.unknownDate" = "Ngày không xác định";
 "folder.offline" = "Ổ đĩa đã ngắt kết nối. Hãy kết nối lại hoặc mở thư mục khác.";
+"cleanup.ui.deletionVerifying" = "Đang kiểm tra ảnh cần xóa %1$d / %2$d";
+"cleanup.ui.deletionWaiting" = "Đang chờ Ảnh phản hồi yêu cầu xóa…";
+"cleanup.ui.cancelVerification" = "Hủy kiểm tra";

@@ -117,8 +117,13 @@ final class CleanupMutation {
     // could deadlock the transaction. Reject the write if it cannot be checked.
     private nonisolated static func checkReview(_ current: @escaping @MainActor () -> Bool) -> Bool {
         if Thread.isMainThread { return MainActor.assumeIsolated { current() } }
+        let log = DeletionTrace.log
+        let id = log.makeSignpostID()
+        let span = log.beginInterval("ReviewRoundTrip", id: id)
+        defer { log.endInterval("ReviewRoundTrip", span) }
         let result = OSAllocatedUnfairLock(initialState: false)
         let check = DispatchWorkItem {
+            log.emitEvent("ReviewOnMain", id: id)
             let valid = MainActor.assumeIsolated { current() }
             result.withLock { $0 = valid }
         }
@@ -131,7 +136,8 @@ final class CleanupMutation {
     }
 
     func delete(_ items: [LibraryImageItem], source: SystemLibraryProviding, removingFrom album: LibraryAlbum?,
-                whileCurrent: @escaping () -> Bool, completion: @escaping (Set<String>, String?) -> Void) {
+                whileCurrent: @escaping () -> Bool, uncertain: @escaping () -> Void = {},
+                completion: @escaping (Set<String>, String?) -> Void) {
         var versions: [String: LibraryImageItem] = [:]
         var selection: [LibraryImageItem] = []
         for item in items {
@@ -163,7 +169,9 @@ final class CleanupMutation {
             provider.delete(selection, whileCurrent: current) { result in
                 switch result {
                 case .success: complete(ids, nil)
-                case .failure(let error): complete([], error.errorDescription)
+                case .failure(let error):
+                    if case .failed = error, self.operation == token { uncertain() }
+                    complete([], error.errorDescription)
                 }
             }
             return
