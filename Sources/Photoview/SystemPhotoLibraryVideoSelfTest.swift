@@ -564,7 +564,14 @@ enum SystemPhotoLibraryVideoSelfTest {
         do {
             try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
                 window.makeFirstResponder(canvas)
-                latestPoster()?.finish(.image(poster, final: true))
+                var validatePreview: ((Bool) -> Void)?
+                source.galleryValidator = { _, reply in validatePreview = reply; return DispatchWorkItem {} }
+                latestPoster()?.finish(.image(poster, final: false))
+                latestPoster()?.finish(.cloud)
+                check(canvas.debugImage == nil, "cloud poster waits for asset validation")
+                validatePreview?(true)
+                source.galleryValidator = nil
+                check(canvas.debugImage != nil, "cloud-only video keeps its verified local preview")
                 let stillOnly = [#selector(viewer.copyImage(_:)), #selector(viewer.copyAllText(_:)),
                                  #selector(viewer.toggleHistogram(_:)), #selector(viewer.toggleLUTPanel(_:)),
                                  #selector(viewer.exportAs(_:)), #selector(viewer.revealInFinder(_:)),

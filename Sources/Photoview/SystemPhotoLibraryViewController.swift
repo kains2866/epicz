@@ -2113,9 +2113,22 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard mediaScopeReady else { return }
         let generation = canvasRequest.generation
         let size = CGSize(width: 1280, height: 1280)
+        var localPreview: CGImage?
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
-            guard Self.isFinalLibraryImageResult(result) else { return }
+            // PhotoKit can deliver the local preview and .cloud before validation returns.
+            let image: CGImage?
+            let final: Bool
+            switch result {
+            case let .image(poster, complete):
+                image = poster
+                final = complete
+                localPreview = complete ? nil : poster
+            case .cloud, .failure:
+                image = localPreview
+                localPreview = nil
+                final = true
+            }
             self.posterValidation?.cancel()
             let id = UUID()
             self.posterValidationID = id
@@ -2125,9 +2138,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.posterValidation = nil
                 guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady,
                       self.selected == item, self.hasAccess(), valid else { return }
-                if case let .image(image, final) = result {
+                if let image {
                     self.pendingSearchViewport = nil
                     self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
+                    localPreview = nil
                     if !final { return }
                 }
                 self.canvasRequest.finish(generation)
@@ -2136,11 +2150,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             if self.posterValidationID == id { self.posterValidation = work }
         }
         if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
-    }
-
-    private static func isFinalLibraryImageResult(_ result: LibraryImageResult) -> Bool {
-        guard case let .image(_, final) = result else { return true }
-        return final
     }
 
     func navigate(_ delta: Int, bounce: Bool) {
