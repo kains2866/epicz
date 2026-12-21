@@ -854,6 +854,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let snapshot: PhotoSnapshot
     }
     private var cachedLoad: CachedLoad?
+    private var loadCacheRevision = 0
     private let photoSearchIndex: PhotoSearchIndex?
     private var photoSearchIndexSource: PhotoSearchIndex.OpenSource?
 
@@ -934,6 +935,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     }
 
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
+        loadOperation?.cancel()
+        loadOperation = nil
+        let revision = loadCacheRevision
         let status = access.status
         if let cachedLoad, cachedLoad.albumID == albumID, cachedLoad.sort == sort,
            cachedLoad.status == status, cachedLoad.snapshot.cleanupHistory?.isCurrent() != false {
@@ -941,7 +945,6 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
             completion(cachedLoad.albums, cachedLoad.snapshot)
             return
         }
-        loadOperation?.cancel()
         let operation = BlockOperation()
         loadOperation = operation
         let previousNames = sort.key == .name ? cachedNames : [:]
@@ -1032,8 +1035,8 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
                 if !cleanupOnly { self.observedSnapshot = snapshot }
-                if !cleanupOnly {
-                    self.cachedLoad = CachedLoad(albumID: albumID, sort: sort, status: access.status,
+                if !cleanupOnly, revision == self.loadCacheRevision, status == access.status, hasAccess {
+                    self.cachedLoad = CachedLoad(albumID: albumID, sort: sort, status: status,
                                                  albums: albums, snapshot: snapshot)
                 }
                 if !hasAccess {
@@ -1407,7 +1410,10 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         registerObserverIfNeeded(permission)
     }
 
-    func invalidateLoadCache() { cachedLoad = nil }
+    func invalidateLoadCache() {
+        loadCacheRevision &+= 1
+        cachedLoad = nil
+    }
 
     func observeAvailability(_ changed: @escaping () -> Void) {
         stopAvailabilityObservation()
@@ -1440,7 +1446,7 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                     changedIDs = []
                 }
             }
-            self.cachedLoad = nil
+            self.invalidateLoadCache()
             self.invalidateCachedNames()
             self.changed?(changedIDs)
         }

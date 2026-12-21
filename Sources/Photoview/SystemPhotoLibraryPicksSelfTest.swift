@@ -549,8 +549,12 @@ enum SystemPhotoLibraryPicksSelfTest {
         try drainMainQueue()
         try expect(viewer.debugVisibleIDs == ["b"], "the picked filter narrows the filmstrip")
         try expect(viewer.displayedAsset?.id == "b", "the display follows the narrowed set")
+        let invalidations = source.loadInvalidations
+        viewer.revalidateSnapshot()
+        try expect(source.loadInvalidations > invalidations, "explicit validation bypasses the cached album")
+        source.loads.last?.finish([], Assets(["a", "b", "c"], natives: [:]))
         viewer.setPickFilter(filterItem(tag: LibraryPickFilterTag.rating(3)))
-        try drainMainQueue()
+        try wait("latest filter wins during a scope refresh") { viewer.displayedAsset?.id == "c" }
         try expect(viewer.debugVisibleIDs == ["c"], "a rating filter narrows by the effective rating")
         viewer.setPickFilter(filterItem(tag: LibraryPickFilterTag.all))
         try drainMainQueue()
@@ -577,7 +581,7 @@ enum SystemPhotoLibraryPicksSelfTest {
     private static func pickNotification() throws {
         let (defaults, suite) = try isolatedDefaults()
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let (viewer, _, window) = try makeViewer(library: "notify", defaults: defaults)
+        let (viewer, source, window) = try makeViewer(library: "notify", defaults: defaults)
         defer { viewer.stop(); window.orderOut(nil) }
         viewer.setPickFilter(filterItem(tag: LibraryPickFilterTag.picked))
         try drainMainQueue()
@@ -585,6 +589,10 @@ enum SystemPhotoLibraryPicksSelfTest {
         viewer.picksStore.setPicked(true, ids: ["a"])
         try drainMainQueue()
         try expect(viewer.debugVisibleIDs == ["a"], "a pick change re-applies the active filter")
+        viewer.revalidateSnapshot()
+        source.loads.last?.finish([], Assets(["a", "b", "c"]))
+        viewer.picksStore.setPicked(true, ids: ["b"])
+        try wait("new picks survive an in-flight filter refresh") { viewer.debugVisibleIDs == ["a", "b"] }
     }
 
     private static func crossWindow() throws {

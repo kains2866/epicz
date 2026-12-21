@@ -5,7 +5,7 @@ import Photos
 
 @MainActor
 enum SystemPhotoLibraryScopeLoadSelfTest {
-    private final class CollectionFetchResult: PHFetchResult<PHCollection> {
+    private final class CollectionFetchResult: PHFetchResult<PHCollection>, @unchecked Sendable {
         private let values: [PHCollection]
         init(_ values: [PHCollection]) { self.values = values }
         override var count: Int { values.count }
@@ -13,7 +13,7 @@ enum SystemPhotoLibraryScopeLoadSelfTest {
         override var firstObject: PHCollection? { values.first }
     }
 
-    private final class AssetFetchResult: PHFetchResult<PHAsset> {
+    private final class AssetFetchResult: PHFetchResult<PHAsset>, @unchecked Sendable {
         private let values: [PHAsset]
         init(_ values: [PHAsset]) { self.values = values }
         override var count: Int { values.count }
@@ -21,7 +21,7 @@ enum SystemPhotoLibraryScopeLoadSelfTest {
         override var firstObject: PHAsset? { values.first }
     }
 
-    private final class Album: PHAssetCollection {
+    private final class Album: PHAssetCollection, @unchecked Sendable {
         let id: String
         let title: String
         init(id: String, title: String) { self.id = id; self.title = title; super.init() }
@@ -30,7 +30,7 @@ enum SystemPhotoLibraryScopeLoadSelfTest {
         override var localizedTitle: String? { title }
     }
 
-    private final class Folder: PHCollectionList {
+    private final class Folder: PHCollectionList, @unchecked Sendable {
         let id: String
         let title: String
         let children: [PHCollection]
@@ -96,7 +96,16 @@ enum SystemPhotoLibraryScopeLoadSelfTest {
         let firstCalls = access.collectionCalls
         let second = await load(source, albumID: nil)
         let secondCalls = access.collectionCalls - firstCalls
+        source.invalidateLoadCache()
+        // Invalidate while the main-queue completion is still pending. The result
+        // can satisfy its caller, but must not seed the next load's cache.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            source.load(albumID: nil, sort: LibrarySortOrder()) { _, _ in done.resume() }
+            source.invalidateLoadCache()
+        }
+        let refreshed = await load(source, albumID: nil)
         let passed = first.albums == 2_000 && second.albums == 2_000 && firstCalls == 201 && secondCalls == 0
+            && refreshed.albums == first.albums && access.collectionCalls == 3 * firstCalls
         NSLog("LIBRARYSCOPELOAD folders=200 albums=2000 firstAlbums=%d firstAssets=%d firstCollectionCalls=%d secondAlbums=%d secondAssets=%d secondCollectionCalls=%d failures=%d",
               first.albums, first.assets, firstCalls, second.albums, second.assets, secondCalls, passed ? 0 : 1)
         return passed ? 0 : 1

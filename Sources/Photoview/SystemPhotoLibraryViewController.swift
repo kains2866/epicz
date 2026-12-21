@@ -54,6 +54,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     var picksStore: LibraryPicksStore
     private(set) var browsingPicks = LibraryPicksState()
     private var filterSelection = LibraryPickFilterSelection()
+    private var picksRevision = 0
     private var baseAssets: LibraryAssets?
     private var dateTimelineGeneration = 0
     private var dateTimelineWork: DispatchWorkItem?
@@ -627,6 +628,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                                                                object: nil, queue: .main) { [weak self] notification in
             guard let self, let store = notification.object as? LibraryPicksStore,
                   store.libraryIdentifier == self.picksStore.libraryIdentifier else { return }
+            self.picksRevision &+= 1
             self.refreshBrowsingPicks()
             if store === self.picksStore { self.refreshPickViews() }
         }
@@ -1132,6 +1134,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !source.hasLimitedAccess, cleanupSnapshot?.canResume == true, !scopeLoadPending {
             // Revalidate the browser even during the five-minute resume window.
             // A change notification or explicit scope transition still discards it.
+            source.invalidateLoadCache()
             reload(preservingSearch: searchController.isMounted, preservingCleanup: true)
             return
         }
@@ -1159,6 +1162,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func revalidateSnapshot(changedIDs: Set<String>? = nil, preservingCleanup: Bool = false) {
+        source.invalidateLoadCache()
         if checkLiveEditor() { return }
         comparison?.view.isHidden = true
         validatingSelection = true
@@ -1754,7 +1758,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         source.load(albumID: albumID, sort: sort) { [weak self] available, snapshot in
             guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
             self.showNameSortProgress(false)
-            self.scopeLoadPending = false
             if let id = self.albumID, !available.contains(where: { $0.id == id }) {
                 if let draft = self.editor, !draft.canContinue(with: nil) { self.dismissEdit() }
                 self.originals.cancel()
@@ -1779,6 +1782,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.baseAssets = snapshot
             self.visibleAsync(from: snapshot) { [weak self] visible in
                 guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+                self.scopeLoadPending = false
                 let searchSnapshot: LibraryAssets?
                 if preservingSearch {
                     self.searchScopeGeneration &+= 1
@@ -1818,10 +1822,20 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             completion(base)
             return
         }
+        let revision = picksRevision
+        let generation = loadGeneration
         let state = picksStore.state()
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let visible = LibraryFilteredAssets(base: base, filter: filter, state: state) ?? base
-            DispatchQueue.main.async { completion(visible) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loadGeneration == generation, self.hasAccess() else { return }
+                // Keep the same scope refresh alive when local picks change mid-scan.
+                guard self.picksRevision == revision, self.filterSelection.filter == filter else {
+                    self.visibleAsync(from: base, completion: completion)
+                    return
+                }
+                completion(visible)
+            }
         }
     }
 

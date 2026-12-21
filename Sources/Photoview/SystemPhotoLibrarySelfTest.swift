@@ -1457,6 +1457,8 @@ class FakeLibrary: SystemLibraryProviding, LibraryPairSource, LibraryLivePhotoPr
     var failAllWrites = false
     var recordedWriteFailures = false
     func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed && !staleAssetIDs.contains(item.id) }
+    private(set) var loadInvalidations = 0
+    func invalidateLoadCache() { loadInvalidations += 1 }
     var galleryValidator: ((LibraryImageItem, @escaping (Bool) -> Void) -> DispatchWorkItem?)?
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
         if let galleryValidator { return galleryValidator(item, completion) }
