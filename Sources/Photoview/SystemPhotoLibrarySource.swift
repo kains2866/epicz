@@ -296,6 +296,7 @@ protocol SystemLibraryProviding: AnyObject {
     var liveEditingAccess: LiveEditingAccess? { get }
     func isCurrent(_ item: LibraryImageItem) -> Bool
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem?
     func authorize(_ completion: @escaping (LibraryPermission) -> Void)
     func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
     func load(albumID: String?, sort: LibrarySortOrder, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void)
@@ -326,6 +327,10 @@ protocol SystemLibraryProviding: AnyObject {
 
 extension SystemLibraryProviding {
     func invalidateLoadCache() {}
+
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validateGalleryItem(item, completion: completion)
+    }
 
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
         completion(isCurrent(item))
@@ -893,12 +898,21 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
 
     // A local-identifier fetch can block. Preserve draft/final order off the UI thread.
     private let galleryValidation = DispatchQueue(label: "epicz.gallery.validation", qos: .userInitiated)
+    private let canvasValidation = DispatchQueue(label: "epicz.canvas.validation", qos: .userInitiated)
+    func validateCanvasItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validate(item, on: canvasValidation, completion: completion)
+    }
+
     func validateGalleryItem(_ item: LibraryImageItem, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
+        validate(item, on: galleryValidation, completion: completion)
+    }
+
+    private func validate(_ item: LibraryImageItem, on queue: DispatchQueue, completion: @escaping (Bool) -> Void) -> DispatchWorkItem? {
         let work = DispatchWorkItem { [access] in
             let valid = currentAsset(for: item, using: access) != nil
             DispatchQueue.main.async { completion(valid) }
         }
-        galleryValidation.async(execute: work)
+        queue.async(execute: work)
         return work
     }
 

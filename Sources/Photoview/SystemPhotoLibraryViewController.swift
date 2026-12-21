@@ -380,6 +380,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
     private var pageFadeValidation: DispatchWorkItem?
+    private var posterValidation: DispatchWorkItem?
+    private var posterValidationID: UUID?
     private var delayingPageNotice = false
     var request: Int32? { canvasRequest.token }
     private(set) var stopped = false
@@ -2114,8 +2116,15 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         let token = source.request(item: item, size: size, network: false, progress: { _ in }) { [weak self] result in
             guard let self, self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.selected == item, self.hasAccess() else { return }
             guard Self.isFinalLibraryImageResult(result) else { return }
+            self.posterValidation?.cancel()
+            let id = UUID()
+            self.posterValidationID = id
             let apply: (Bool) -> Void = { [weak self] valid in
-                guard let self, self.canvasRequest.isCurrent(generation), valid else { return }
+                guard let self, self.posterValidationID == id else { return }
+                self.posterValidationID = nil
+                self.posterValidation = nil
+                guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady,
+                      self.selected == item, self.hasAccess(), valid else { return }
                 if case let .image(image, final) = result {
                     self.pendingSearchViewport = nil
                     self.canvas.set(image: image, logicalSize: item.pixelSize, resetToFit: true, isNew: true, draft: !final)
@@ -2123,7 +2132,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 }
                 self.canvasRequest.finish(generation)
             }
-            _ = self.source.validateGalleryItem(item, completion: apply)
+            let work = self.source.validateCanvasItem(item, completion: apply)
+            if self.posterValidationID == id { self.posterValidation = work }
         }
         if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
     }
@@ -2554,6 +2564,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func cancelImage() {
+        posterValidationID = nil
+        posterValidation?.cancel()
+        posterValidation = nil
         eyeZoom.reset()
         let pending = canvasRequest.cancel()
         endPageFade()
@@ -2569,9 +2582,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
         if let fadeFrom, paused == nil {
-            pageFadeValidation = source.validateGalleryItem(fadeFrom.item) { [weak self] valid in
+            pageFadeValidation = source.validateCanvasItem(fadeFrom.item) { [weak self] valid in
                 guard let self else { return }
-                guard self.canvasRequest.isCurrent(generation), valid,
+                guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.hasAccess(), valid,
                        self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
                 self.pageFadeValidation = nil
                 self.pageFadeSource = fadeFrom
@@ -2630,7 +2643,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     if final { self.clipboard.scheduleAnalysis() }
                 }
                 if let outgoing {
-                    self.pageFadeValidation = self.source.validateGalleryItem(outgoing.item, completion: install)
+                    self.pageFadeValidation?.cancel()
+                    self.pageFadeValidation = self.source.validateCanvasItem(outgoing.item, completion: install)
                 } else {
                     install(true)
                 }

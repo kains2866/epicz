@@ -104,6 +104,8 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
         let previous = pending
         pending.removeAll()
         for thumbnail in previous.values {
+            thumbnail.validation?.cancel()
+            thumbnail.validation = nil
             if let request = thumbnail.request { source.cancel(request) }
         }
         for case let item as FilmstripItem in strip.collectionView.visibleItems() {
@@ -170,6 +172,17 @@ final class SystemPhotoLibraryFilmstrip: NSObject, NSCollectionViewDataSource, N
             let isFinal = if case let .image(_, final) = result { final } else { true }
             let apply: (Bool) -> Void = { [weak self, weak cell] valid in
                 guard let self, let cell, self.pending[key] === thumbnail, cell.itemIndex == index else { return }
+                guard self.source.permission == .allowed else {
+                    self.pending.removeValue(forKey: key)
+                    cell.setThumbnail(nil)
+                    self.onPermissionChanged?()
+                    return
+                }
+                guard let assets = self.assets, index < assets.count, assets.item(at: index) == asset,
+                      self.pendingChanges?.contains(asset.id) != true else {
+                    self.pending.removeValue(forKey: key)
+                    return
+                }
                 guard valid else {
                     self.pending.removeValue(forKey: key)
                     cell.setThumbnail(nil)

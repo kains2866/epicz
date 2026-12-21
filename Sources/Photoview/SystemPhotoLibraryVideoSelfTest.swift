@@ -546,6 +546,16 @@ enum SystemPhotoLibraryVideoSelfTest {
         latestPoster()?.finish(.image(poster, final: true))
         check(canvas.debugImage == nil, "a video poster cannot paint after its asset becomes inaccessible before the observer")
         source.staleAssetIDs.removeAll()
+        var stalePoster: ((Bool) -> Void)?
+        let obsolete = DispatchWorkItem {}
+        source.galleryValidator = { _, reply in stalePoster = reply; return obsolete }
+        latestPoster()?.finish(.image(poster, final: true))
+        source.galleryValidator = nil
+        source.staleAssetIDs.insert(clip.id)
+        latestPoster()?.finish(.image(poster, final: true))
+        stalePoster?(true)
+        check(obsolete.isCancelled && canvas.debugImage == nil, "a superseded poster validation cannot publish late pixels")
+        source.staleAssetIDs.removeAll()
         check(source.requests.filter { $0.asset == clip.id }.allSatisfy { !$0.network }, "neither a poster nor a filmstrip starts a video download")
         check(canvas.menu?.items.count == 1 && canvas.menu?.items.first.map { LibraryContextTarget.command(playAction, in: $0) } == true, "video context offers only playback")
         check(playCommand != nil && button("video.play") != nil, "video exposes matching menu and transport playback actions")
