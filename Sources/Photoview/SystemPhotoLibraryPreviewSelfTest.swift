@@ -212,6 +212,15 @@ enum SystemPhotoLibraryPreviewSelfTest {
         // PhotoKit can complete later with a draft, a cloud result, or a failure.
         do {
             let fadeKey = "fadeTransition"
+            var clock = 0.0
+            defer { viewer.pagingCadence = PagingCadence() }
+            var cadence = PagingCadence(now: { clock })
+            let intervals = [0.0, 0.50, 0.70, 0.90, 0.95, 1.00, 2.00].map { time in
+                clock = time
+                return Int(cadence.duration() * 1000)
+            }
+            check(intervals == [250, 250, 250, 120, 120, 0, 250], "paging cadence uses two consecutive intervals")
+            viewer.pagingCadence = PagingCadence(now: { clock += 1; return clock })
             let savedFade = UserDefaults.standard.object(forKey: fadeKey)
             defer { UserDefaults.standard.set(savedFade, forKey: fadeKey) }
             guard let draft = CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
@@ -400,6 +409,19 @@ enum SystemPhotoLibraryPreviewSelfTest {
             validateOutgoing?(true)
             check(!visibleHint(loading, in: viewer.view) && canvas.debugGhostFrame == nil,
                   "a preview arriving before validation clears the notice and prevents a late overlay")
+            finish()
+            ZoomableImageView.fadeTransition = true
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            clock += 1
+            for (target, gap, expected) in [(1, 0.2, 0.25), (2, 0.2, 0.25), (1, 0.2, 0.12), (2, 0.05, 0.12), (1, 0.05, 0.0)] {
+                clock += gap
+                viewer.select(target)
+                viewer.select(target)
+                finish()
+                check(canvas.debugFadeDuration == expected && (expected != 0 || canvas.debugGhostFrame == nil),
+                      "manual selection ignores duplicate clicks and adapts to the last two intervals (\(expected))")
+            }
+            viewer.goFirst(nil)
         }
         finish()
         let frame = window.frame

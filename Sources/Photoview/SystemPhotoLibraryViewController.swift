@@ -257,7 +257,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         didSet { slideshowHasMultiplePhotos = nil }
     }
     var slideshowHasMultiplePhotos: Bool?
-    var comparison: LibraryPhotoComparison? { didSet { updateBrowseBar() } }
+    var comparison: LibraryPhotoComparison? {
+        didSet {
+            if comparison != nil { pagingCadence.reset() }
+            updateBrowseBar()
+        }
+    }
     var beforeAfterSubject: LibraryImageItem?
     private var pausedCanvas: (item: LibraryImageItem, status: Status)?
     private var returningViewport: (item: LibraryImageItem, state: ZoomableImageView.ImageViewport)?
@@ -377,6 +382,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// arriving snapshot supersedes it, so only one reload runs at a time.
     private var pendingScopeReload = false
     private let canvasRequest = LibraryCanvasRequest()
+    var pagingCadence = PagingCadence()
     #if DEBUG || PAGING_TRACE
     let pagingTrace = PagingTrace.make()
     private var navigationID = 0
@@ -773,6 +779,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         draft.copyInScope = !searchController.isMounted && !filterSelection.filter.isActive &&
             (albumID == nil || membershipAlbums.contains { $0.id == albumID && $0.membership.contains(.add) })
         editorHost.adopt(draft)
+        pagingCadence.reset()
         updateBrowseBar()
         viewerLUT.reset()
         clearLUTPreview()
@@ -1687,6 +1694,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func clearSnapshot(rememberSelection: Bool = false, preservingComparison: Bool = false,
                                preservingSearch: Bool = false, preservingViewportAt viewportIndex: Int? = nil) {
+        pagingCadence.reset()
         gallery.invalidate()
         if !preservingComparison { endComparison(resume: false) }
         mediaScopeReady = false
@@ -2051,10 +2059,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
         var fadeFrom: PageFadeSource?
+        var manualFadeDuration: TimeInterval?
         if paging, mediaScopeReady, let selected, selected.id != item.id,
            selected.media == .photo, item.media == .photo, preview.member == nil, editor == nil, comparison == nil,
            !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil {
             fadeFrom = canvas.fadeFrame().map { (selected, $0) } ?? pageFadeSource ?? pendingPageSource
+            manualFadeDuration = pagingCadence.duration()
+        } else if selected != item {
+            pagingCadence.reset()
         }
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
@@ -2142,7 +2154,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
             let pause = searchViewport?.paused ?? (sameVersion ? preview.pausedStatus(for: preview.member) : paused)
             requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
-                         fadeFrom: fadeFrom)
+                         fadeFrom: fadeFrom, manualFadeDuration: manualFadeDuration)
         }
     }
 
@@ -2417,7 +2429,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var reviewScope: LibraryAssets? { assets ?? emptyReviewScope }
     private var cleanupSnapshot: CleanupLibraryReview?
     private var reviewRefreshPending = false
-    private(set) var reviewView: CleanupWindowController? { didSet { updateBrowseBar() } }
+    private(set) var reviewView: CleanupWindowController? {
+        didSet {
+            if reviewView != nil { pagingCadence.reset() }
+            updateBrowseBar()
+        }
+    }
 
     @objc func toggleCleanup(_ sender: Any?) {
         guard acceptsLibraryMenu(sender), hasAccess(), libraryToolsAvailable,
@@ -2508,6 +2525,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     @objc func toggleThumbnailGallery(_ sender: Any?) {
         if let panel = gallery.panel { panel.openFocused(); return }
         guard canEnterGallery, let assets, let original = selected, source.isCurrent(original) else { return }
+        pagingCadence.reset()
         let playing = video.pauseForGallery()
         stopLivePhoto()
         strip.cancelCentering()
@@ -2628,7 +2646,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false,
-                      fadeFrom: PageFadeSource? = nil) {
+                      fadeFrom: PageFadeSource? = nil, manualFadeDuration: TimeInterval? = nil) {
         guard let item = selected, !item.isVideo, comparison == nil, hasAccess() else { return }
         cancelImage()
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
@@ -2713,7 +2731,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                         self.renderNotice()
                     }
                     self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
-                                    isNew: first, draft: !final, fadeFrom: fadeFrom)
+                                    isNew: first, draft: !final, fadeFrom: fadeFrom, manualFadeDuration: manualFadeDuration)
                     #if DEBUG || PAGING_TRACE
                     if first { trace?.mark(.firstPixel) }
                     trace?.mark(final ? .final : .draft)

@@ -295,7 +295,8 @@ final class ZoomableImageView: NSView {
     /// logicalSize 是原图尺寸，newSrc 可以是它的降采样版本；不传则按 newSrc 本身尺寸。
     /// draft：低清草图，随后会被同一张的清晰图（isNew = false）原位替换
     func set(image newSrc: CGImage?, logicalSize size: CGSize? = nil, resetToFit: Bool, isNew: Bool, draft: Bool = false,
-             fadeFrom previousFrame: FadeFrame? = nil, initialViewState: ViewState? = nil) {
+             fadeFrom previousFrame: FadeFrame? = nil, initialViewState: ViewState? = nil,
+             manualFadeDuration: TimeInterval? = nil) {
         stopAnimation()
         debugOnSet?(newSrc, isNew)
         showingDraft = draft
@@ -322,7 +323,9 @@ final class ZoomableImageView: NSView {
             updateTransparencyGrid()
         }
         // 换图默认直接切换；打开「翻页渐变」或幻灯片放映时淡入淡出
-        let fade: TimeInterval? = isNew ? (pendingFadeDuration ?? (Self.fadeTransition ? 0.25 : nil)) : nil
+        // nil inherits the setting, zero removes the old layer without scheduling an animation.
+        let duration = pendingFadeDuration ?? (Self.fadeTransition ? (manualFadeDuration ?? 0.25) : 0)
+        let fade: TimeInterval? = isNew && duration > 0 ? duration : nil
         if isNew { pendingFadeDuration = nil }
         // 草图换清晰图是同一张照片原位替换：翻页渐变还没走完就让它接着走
         let heldPage = previousFrame != nil && fade != nil ? fadeGhost : nil
