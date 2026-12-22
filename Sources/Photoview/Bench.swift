@@ -111,7 +111,7 @@ enum BenchProbe {
         navigated()
         let openSeq = navSeq
         let fastSeq = (openSeq + 1)...(openSeq + 40)
-        let slowSeq = (fastSeq.upperBound + 1)...(fastSeq.upperBound + 10)
+        let slowSeq = (fastSeq.upperBound + 1)...(fastSeq.upperBound + 20)
         let leadSeq = (slowSeq.upperBound + 1)...(slowSeq.upperBound + 10)
         let reverseSeq = (leadSeq.upperBound + 1)...(leadSeq.upperBound + 5)
         open(URL(fileURLWithPath: folder))
@@ -158,7 +158,7 @@ enum BenchProbe {
         t += 2.0
         var fastMB = 0.0
         at(t) { fastMB = footprintMB() }
-        // 正常浏览 10 次（800ms 一张）
+        // 正常浏览 20 次（800ms 一张）
         at(t) { phase = "slow" }
         for _ in slowSeq {
             t += 0.8
