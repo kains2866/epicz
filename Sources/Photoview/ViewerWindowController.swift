@@ -163,7 +163,8 @@ final class ViewerWindowController: NSWindowController, NSOpenSavePanelDelegate,
                            if ProcessInfo.processInfo.environment["BENCH_INDEX"] != nil { vc.startContentIndexIfNeeded(readCache: false) }
                            #endif
                        },
-                       forward: { vc.navigateForward(nil) }, zoomActual: { vc.zoomActual(nil) },
+                       forward: { vc.navigateForward(nil) }, backward: { vc.navigateBackward(nil) },
+                       zoomActual: { vc.zoomActual(nil) },
                        state: { vc.debugZoomState }, hasImage: { vc.debugHasImage },
                        capture: { vc.debugCapture(to: $0) }, shownLevel: { vc.debugShownLevel })
     }
