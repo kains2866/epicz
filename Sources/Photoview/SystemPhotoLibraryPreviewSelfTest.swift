@@ -397,6 +397,27 @@ enum SystemPhotoLibraryPreviewSelfTest {
             source.loads.last?.finish([album], assets)
             finish()
             check(viewer.status == .ready && canvas.unrotatedImage === pixel, "a dropped still restarts after validation")
+            viewer.requestImage(network: true)
+            let authorized = source.mainRequest
+            viewer.revalidateSnapshot()
+            authorized?.finish(.image(draft, final: false))
+            check(authorized.map { !source.cancelled.contains($0.token) } == true && canvas.unrotatedImage === pixel,
+                  "a draft during scope validation cannot interrupt a user-authorized download")
+            authorized?.finish(.image(draft, final: true))
+            source.loads.last?.finish([album], assets)
+            check(source.mainRequest?.network == true && source.mainRequest?.token != authorized?.token,
+                  "a completed download rejected during validation retains its network intent for the same version")
+            finish()
+            viewer.requestImage(network: true)
+            viewer.revalidateSnapshot()
+            source.mainRequest?.finish(.image(draft, final: true))
+            if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
+            let requestsBeforeRestore = source.requests.filter(\.network).count
+            source.loads.last?.finish([album], assets)
+            check(viewer.status == .cloud && source.requests.filter(\.network).count == requestsBeforeRestore,
+                  "cancel during scope validation prevents a user-authorized download from restarting")
+            viewer.requestImage(network: false)
+            finish()
 
             press(.next)
             source.mainRequest?.finish(.failure)
