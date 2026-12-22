@@ -442,7 +442,7 @@ final class ZoomableImageView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             backdropLayer.contents = fixed
-            backdropOpaque = !ImageLoader.hasAlphaChannel(fixed)
+            backdropOpaque = Self.isOpaqueBackdrop(fixed)
             backdropLayer.isHidden = false
             CATransaction.commit()
             return
@@ -450,12 +450,13 @@ final class ZoomableImageView: NSView {
         guard allowsBackdrop, !showingVideo, Self.backdropStyle == .photo || monoBackdrop, let src = image else {
             backdropLayer.isHidden = true
             backdropLayer.contents = nil
+            backdropOpaque = false
             return
         }
         let mono = monoBackdrop
         Self.backdropQueue.async { [weak self] in
             let blurred = Self.makeBackdrop(src, mono: mono)
-            let opaque = !ImageLoader.hasAlphaChannel(src)
+            let opaque = blurred.map(Self.isOpaqueBackdrop) ?? false
             DispatchQueue.main.async {
                 guard let self, self.backdropGeneration == gen else { return }
                 if let fade, fade > 0, !self.backdropLayer.isHidden {
@@ -472,6 +473,22 @@ final class ZoomableImageView: NSView {
                 CATransaction.commit()
             }
         }
+    }
+
+    private static func isOpaqueBackdrop(_ image: CGImage) -> Bool {
+        guard ImageLoader.hasAlphaChannel(image) else { return true }
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, w * h <= 65_536,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let base = ctx.data else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        for offset in stride(from: 3, to: w * h * 4, by: 4) {
+            if bytes[offset] < 255 { return false }
+        }
+        return true
     }
 
     /// 缩到 64 像素宽，高斯模糊，保留六成五亮度、略加饱和（和 iPhone 上照片模糊做背景的感觉接近）；

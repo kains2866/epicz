@@ -1670,7 +1670,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         beforeAfterComparison.close()
         #endif
         generation += 1
-        if manualPage && !advancingSlideshow && !slideshowActive && !isPeeking && !currentIsVideo && cleanup == nil && compareView == nil {
+        if manualPage && !advancingSlideshow && !slideshowActive && !isPeeking && !currentIsVideo && cleanup == nil && mainViewerActive {
             imageView.pendingFadeDuration = nil
             manualFade = (generation, pagingCadence.duration())
         } else {

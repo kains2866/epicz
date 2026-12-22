@@ -264,6 +264,23 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 probe.holdPage(frame)
                 probe.set(image: pixel, resetToFit: true, isNew: true, fadeFrom: frame)
                 check(probe.debugContentsAnimating, "transparent blurred backdrops do not expose the incoming edges")
+                probe.endFade()
+                guard let opaqueCtx = CGContext(data: nil, width: 4, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                                space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+                opaqueCtx.setFillColor(CGColor(red: 0.4, green: 0.5, blue: 0.6, alpha: 1))
+                opaqueCtx.fill(CGRect(x: 0, y: 0, width: 4, height: 6))
+                guard let opaqueAlpha = opaqueCtx.makeImage(),
+                      let opaqueBlurred = ZoomableImageView.makeBackdrop(opaqueAlpha) else { return 1 }
+                probe.backdropOverride = opaqueBlurred
+                probe.set(image: opaqueAlpha, resetToFit: true, isNew: false)
+                guard let opaqueFrame = probe.fadeFrame() else { return 1 }
+                probe.set(image: nil, resetToFit: true, isNew: false)
+                probe.holdPage(opaqueFrame)
+                probe.set(image: pixel, resetToFit: true, isNew: true, fadeFrom: opaqueFrame)
+                check(!probe.debugContentsAnimating,
+                      "an opaque premultiplied backdrop keeps the incoming photo opaque during the fade")
+                probe.endFade()
             }
             window.orderFront(nil)
             finish()
@@ -469,8 +486,13 @@ enum SystemPhotoLibraryPreviewSelfTest {
             check(canvas.debugGhostFrame != nil && canvas.currentImage == nil, "direct switching also avoids an empty frame")
             RunLoop.main.run(until: Date().addingTimeInterval(0.36))
             check(visibleHint(loading, in: viewer.view), "a slow page still shows loading feedback")
+            var directRechecks = 0
+            source.galleryValidator = { _, _ in directRechecks += 1; return nil }
             source.mainRequest?.finish(.image(draft, final: false))
-            check(!visibleHint(loading, in: viewer.view), "the first preview clears slow loading feedback")
+            source.galleryValidator = nil
+            check(!visibleHint(loading, in: viewer.view) && canvas.unrotatedImage === draft
+                && canvas.debugGhostFrame == nil && directRechecks == 0,
+                  "the first preview clears slow loading feedback and skips outgoing rechecks when fades are off")
             finish()
             check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
                   "disabling the shared setting skips the transition")
@@ -492,10 +514,34 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 clock += gap
                 viewer.select(target)
                 viewer.select(target)
+                var rechecks = 0
+                if expected == 0 {
+                    source.galleryValidator = { _, _ in rechecks += 1; return nil }
+                }
                 finish()
-                check(canvas.debugFadeDuration == expected && (expected != 0 || canvas.debugGhostFrame == nil),
-                      "manual selection ignores duplicate clicks and adapts to the last two intervals (\(expected))")
+                source.galleryValidator = nil
+                check(canvas.debugFadeDuration == expected && (expected != 0 || (canvas.debugGhostFrame == nil && rechecks == 0)),
+                      "manual selection ignores duplicate clicks, skips zero-fade rechecks, and adapts to the last two intervals (\(expected))")
             }
+            // Live Photo still browsing keeps the manual cadence instead of resetting to 250 ms.
+            let mixedAssets = FakeAssets(count: 3, liveIDs: ["1"])
+            viewer.goFirst(nil)
+            finish()
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], mixedAssets)
+            finish()
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            clock += 1
+            for (target, gap, expected) in [(1, 0.2, 0.25), (2, 0.2, 0.25), (1, 0.2, 0.12), (2, 0.05, 0.12), (1, 0.05, 0.0)] {
+                clock += gap
+                viewer.select(target)
+                finish()
+                check(canvas.debugFadeDuration == expected,
+                      "browsing Live Photo stills adapts fade cadence without resetting (\(expected))")
+            }
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], assets)
+            finish()
             viewer.goFirst(nil)
         }
         finish()
