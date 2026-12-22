@@ -75,6 +75,7 @@ final class ZoomableImageView: NSView {
     /// 照片没铺满时露出来的底：这张照片缩成几十像素再模糊、压暗后铺满整个视图
     private let backdropLayer = CALayer()
     private var backdropGeneration = 0
+    private var backdropOpaque = false
     /// 只有主看图界面用磨砂底；并排对比、修图前后对比要比颜色，保持纯黑
     var allowsBackdrop = false { didSet { refreshBackdrop() } }
     /// 全屏时的「磨砂玻璃」：窗口后面没东西可透，改用照片的明暗（去掉颜色）模糊出来当底
@@ -339,7 +340,7 @@ final class ZoomableImageView: NSView {
         CATransaction.commit()
         if let fade, let heldPage {
             // On glass the old page has no backing to cover the incoming photo's edges.
-            if heldPage.contents == nil && heldPage.backgroundColor == nil { fadeIn(duration: fade) }
+            if !heldPage.isOpaque { fadeIn(duration: fade) }
             fadeOut(heldPage, duration: fade)
         } else if let fade, let outgoing {
             crossfade(from: outgoing, duration: fade)
@@ -441,6 +442,7 @@ final class ZoomableImageView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             backdropLayer.contents = fixed
+            backdropOpaque = !ImageLoader.hasAlphaChannel(fixed)
             backdropLayer.isHidden = false
             CATransaction.commit()
             return
@@ -453,6 +455,7 @@ final class ZoomableImageView: NSView {
         let mono = monoBackdrop
         Self.backdropQueue.async { [weak self] in
             let blurred = Self.makeBackdrop(src, mono: mono)
+            let opaque = !ImageLoader.hasAlphaChannel(src)
             DispatchQueue.main.async {
                 guard let self, self.backdropGeneration == gen else { return }
                 if let fade, fade > 0, !self.backdropLayer.isHidden {
@@ -464,6 +467,7 @@ final class ZoomableImageView: NSView {
                 CATransaction.begin()
                 CATransaction.setDisableActions(fade == nil)
                 self.backdropLayer.contents = blurred
+                self.backdropOpaque = opaque
                 self.backdropLayer.isHidden = blurred == nil
                 CATransaction.commit()
             }
@@ -506,6 +510,7 @@ final class ZoomableImageView: NSView {
         fileprivate let frame: CGRect
         fileprivate let usesEDR: Bool
         fileprivate let backdrop: Any?
+        fileprivate let backdropOpaque: Bool
         fileprivate let background: CGColor?
     }
 
@@ -515,7 +520,8 @@ final class ZoomableImageView: NSView {
         var usesEDR = false
         if #available(macOS 14, *) { usesEDR = imageLayer.wantsExtendedDynamicRangeContent }
         return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR,
-                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, background: imageLayer.backgroundColor)
+                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, backdropOpaque: backdropOpaque,
+                         background: imageLayer.backgroundColor)
     }
 
     private func outgoingPhoto(_ previous: FadeFrame) -> CALayer {
@@ -539,6 +545,7 @@ final class ZoomableImageView: NSView {
         page.contentsGravity = .resizeAspectFill
         page.masksToBounds = true
         if previous.backdrop == nil && Self.backdropStyle != .glass { page.backgroundColor = NSColor.black.cgColor }
+        page.isOpaque = previous.backdrop == nil ? page.backgroundColor != nil : previous.backdropOpaque
         page.addSublayer(outgoingPhoto(previous))
         CATransaction.begin()
         CATransaction.setDisableActions(true)

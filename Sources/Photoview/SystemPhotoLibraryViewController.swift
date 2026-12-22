@@ -393,6 +393,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     private var pageFadeSource: PageFadeSource?
     // A skipped page can pass the candidate on, but never its permission to display it.
     private var pendingPageSource: PageFadeSource?
+    private var restartAfterScopeCheck = false
     private var pageFadeValidation: DispatchWorkItem?
     private var posterValidation: DispatchWorkItem?
     private var posterValidationID: UUID?
@@ -2048,13 +2049,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
-        #if DEBUG || PAGING_TRACE
-        if selected != item {
-            navigationID += 1
-            let manual = paging && !slideshow.active && !isPeeking && selected?.media == .photo && item.media == .photo
-            pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }?.mark(manual ? .input : .nonManual, at: inputTime)
-        }
-        #endif
         if let writebackAssetID, writebackAssetID != item.id { clearWritebackHint() }
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
@@ -2068,6 +2062,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         } else if selected != item {
             pagingCadence.reset()
         }
+        #if DEBUG || PAGING_TRACE
+        if selected != item {
+            navigationID += 1
+            let scope = pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }
+            scope?.mark(manualFadeDuration == nil ? .nonManual : .input, at: inputTime)
+        }
+        #endif
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
             stopSlideshow()
@@ -2150,7 +2151,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         guard editor == nil, comparison == nil, !restoreMember else { return }
         if item.isVideo {
             if !sameVersion || refreshed { requestVideoPoster(for: item) }
-        } else if !sameVersion || refreshHDR || restoreSaved || (refreshed && preview.member != nil) ||
+        } else if !sameVersion || refreshHDR || restoreSaved || (refreshed && (preview.member != nil || restartAfterScopeCheck)) ||
                     (searchViewport != nil && canvas.pixelSize == .zero && request == nil) {
             let pause = searchViewport?.paused ?? (sameVersion ? preview.pausedStatus(for: preview.member) : paused)
             requestImage(network: false, restoring: pause, automaticDownload: preview.member == nil, localOnly: keepLocal,
@@ -2622,7 +2623,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func endPageFade() {
-        pageFadeValidation?.cancel()
+        // The second check also delivers the target. Removing an overlay alone must
+        // not cancel that delivery. cancelImage invalidates both on a new request.
+        if pendingPageSource != nil { pageFadeValidation?.cancel() }
         pageFadeValidation = nil
         pageFadeSource = nil
         pendingPageSource = nil
@@ -2631,6 +2634,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     func cancelImage() {
+        restartAfterScopeCheck = false
+        pageFadeValidation?.cancel()
         posterValidationID = nil
         posterValidation?.cancel()
         posterValidation = nil
@@ -2643,6 +2648,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         endPageFade()
         preview.cancelTransfer()
         if let pending { source.cancel(pending) }
+    }
+
+    private func acceptsCanvasResult(_ generation: Int, item: LibraryImageItem) -> Bool {
+        guard canvasRequest.isCurrent(generation), selected == item, hasAccess() else { return false }
+        // A limited library may still report access while the selected asset is gone.
+        // Keep in-flight downloads across a reorder, but never retain unverified results.
+        guard mediaScopeReady else {
+            cancelImage()
+            restartAfterScopeCheck = true
+            return false
+        }
+        return true
     }
 
     func requestImage(network: Bool, restoring paused: Status? = nil, automaticDownload: Bool = true, localOnly: Bool = false,
@@ -2694,7 +2711,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             #if DEBUG || PAGING_TRACE
             trace?.mark(.callback)
             #endif
-            guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else {
+            guard let self, self.acceptsCanvasResult(generation, item: item) else {
                 #if DEBUG || PAGING_TRACE
                 trace?.mark(.discard)
                 #endif
@@ -2704,11 +2721,14 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             case let .image(image, final):
                 self.pendingPageSource = nil
                 let outgoing = self.pageFadeSource
+                #if DEBUG || PAGING_TRACE
+                let rechecking = outgoing != nil
+                #endif
                 let install: (Bool) -> Void = { [weak self] valid in
                     #if DEBUG || PAGING_TRACE
-                    if outgoing != nil { trace?.mark(.recheckEnd) }
+                    if rechecking { trace?.mark(.recheckEnd) }
                     #endif
-                    guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else {
+                    guard let self, self.acceptsCanvasResult(generation, item: item) else {
                         #if DEBUG || PAGING_TRACE
                         trace?.mark(.discard)
                         #endif

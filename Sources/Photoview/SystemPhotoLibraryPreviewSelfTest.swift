@@ -220,6 +220,15 @@ enum SystemPhotoLibraryPreviewSelfTest {
                 return Int(cadence.duration() * 1000)
             }
             check(intervals == [250, 250, 250, 120, 120, 0, 250], "paging cadence uses two consecutive intervals")
+            folder.pagingCadence = PagingCadence(now: { clock })
+            _ = folder.pagingCadence.duration()
+            clock += 0.04
+            _ = folder.pagingCadence.duration()
+            clock += 0.04
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            check(folder.pagingCadence.duration() == 0 && viewer.pagingCadence.duration() == 0.25,
+                  "folder and library controllers keep independent cadence on the same clock")
+            folder.pagingCadence = PagingCadence()
             viewer.pagingCadence = PagingCadence(now: { clock += 1; return clock })
             let savedFade = UserDefaults.standard.object(forKey: fadeKey)
             defer { UserDefaults.standard.set(savedFade, forKey: fadeKey) }
@@ -243,6 +252,18 @@ enum SystemPhotoLibraryPreviewSelfTest {
                           "only a transparent held page needs to fade in the uncovered landscape edges (\(style))")
                     probe.endFade()
                 }
+                guard let alpha = CGContext(data: nil, width: 4, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage(),
+                      let blurred = ZoomableImageView.makeBackdrop(alpha) else { return 1 }
+                probe.allowsBackdrop = true
+                probe.backdropOverride = blurred
+                probe.set(image: alpha, resetToFit: true, isNew: false)
+                guard let frame = probe.fadeFrame() else { return 1 }
+                probe.set(image: nil, resetToFit: true, isNew: false)
+                probe.holdPage(frame)
+                probe.set(image: pixel, resetToFit: true, isNew: true, fadeFrom: frame)
+                check(probe.debugContentsAnimating, "transparent blurred backdrops do not expose the incoming edges")
             }
             window.orderFront(nil)
             finish()
@@ -341,8 +362,41 @@ enum SystemPhotoLibraryPreviewSelfTest {
             canvas.debugOnSet = nil
             check(firstFrames.filter { $0 }.count == 1 && canvas.unrotatedImage === pixel,
                   "overlapping outgoing checks never start two transitions for the same target")
+            press(.next)
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            source.mainRequest?.finish(.image(draft, final: false))
+            finish()
+            source.galleryValidator = nil
+            validations.reversed().forEach { $0.1(true) }
+            check(validations.count == 2 && canvas.unrotatedImage === pixel && viewer.status == .ready,
+                  "a delayed draft recheck cannot replace the final image")
             viewer.goFirst(nil)
             finish()
+
+            press(.next)
+            let pendingFinal = source.mainRequest
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            pendingFinal?.finish(.image(pixel, final: true))
+            source.galleryValidator = nil
+            viewer.revalidateSnapshot()
+            validations.first?.1(true)
+            check(canvas.currentImage == nil && canvas.debugGhostFrame == nil,
+                  "a queued recheck never installs pixels during scope validation")
+            source.loads.last?.finish([album], assets)
+            check(source.mainRequest?.token != pendingFinal?.token && source.mainRequest?.asset == "1",
+                  "an interrupted recheck reloads the same target after scope confirmation")
+            finish()
+            check(viewer.status == .ready && canvas.unrotatedImage === pixel, "the confirmed target cannot remain blank")
+            viewer.goFirst(nil)
+            let inFlight = source.mainRequest
+            viewer.revalidateSnapshot()
+            inFlight?.finish(.image(draft, final: true))
+            check(canvas.currentImage == nil, "scope validation rejects a still in flight")
+            source.loads.last?.finish([album], assets)
+            finish()
+            check(viewer.status == .ready && canvas.unrotatedImage === pixel, "a dropped still restarts after validation")
 
             press(.next)
             source.mainRequest?.finish(.failure)
