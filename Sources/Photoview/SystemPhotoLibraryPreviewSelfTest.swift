@@ -226,9 +226,17 @@ enum SystemPhotoLibraryPreviewSelfTest {
             canvas.debugOnSet = { image, isNew in
                 if image != nil { firstFrames.append(isNew) }
             }
+            let loading = L10n.t("photoLibrary.loading", "正在载入…")
+            var validateOutgoing: ((Bool) -> Void)?
+            source.galleryValidator = { _, completion in validateOutgoing = completion; return nil }
             press(.next)
+            source.galleryValidator = nil
+            check(validateOutgoing != nil && !visibleHint(loading, in: viewer.view),
+                  "paging hides the loading notice while PhotoKit validates the outgoing frame")
+            validateOutgoing?(true)
             CATransaction.flush()
             RunLoop.main.run(until: Date().addingTimeInterval(0.045))
+            check(!visibleHint(loading, in: viewer.view), "the held photo stays free of loading text")
             check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
                 && canvas.pixelSize == .zero && canvas.debugGhostFrame == outgoingFrame && canvas.debugFadeDuration == 0,
                 "pending local paging retains the visible frame without exposing old pixels as the target")
@@ -313,10 +321,23 @@ enum SystemPhotoLibraryPreviewSelfTest {
             ZoomableImageView.fadeTransition = false
             press(.next)
             check(canvas.debugGhostFrame != nil && canvas.currentImage == nil, "direct switching also avoids an empty frame")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.36))
+            check(visibleHint(loading, in: viewer.view), "a slow page still shows loading feedback")
+            source.mainRequest?.finish(.image(draft, final: false))
+            check(!visibleHint(loading, in: viewer.view), "the first preview clears slow loading feedback")
             finish()
             check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
                   "disabling the shared setting skips the transition")
+            validateOutgoing = nil
+            source.galleryValidator = { _, completion in validateOutgoing = completion; return nil }
             viewer.goFirst(nil)
+            source.galleryValidator = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.36))
+            check(visibleHint(loading, in: viewer.view), "slow validation cannot suppress loading indefinitely")
+            source.mainRequest?.finish(.image(draft, final: false))
+            validateOutgoing?(true)
+            check(!visibleHint(loading, in: viewer.view) && canvas.debugGhostFrame == nil,
+                  "a preview arriving before validation clears the notice and prevents a late overlay")
         }
         finish()
         let frame = window.frame

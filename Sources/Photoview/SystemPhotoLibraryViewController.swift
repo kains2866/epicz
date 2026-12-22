@@ -2604,7 +2604,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         keepsDisplayLocal = !network && (localOnly || searchRemembered != nil || reviewView != nil)
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
-        if let fadeFrom, paused == nil {
+        let paging = fadeFrom != nil && paused == nil
+        if paging, let fadeFrom {
+            // PhotoKit validates asynchronously. Suppress the first notice before show(.loading).
+            delayingPageNotice = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.canvasRequest.isCurrent(generation), self.delayingPageNotice,
+                      self.status == .loading, self.canvas.pixelSize == .zero else { return }
+                self.delayingPageNotice = false
+                self.renderNotice()
+            }
             pageFadeValidation = source.validateCanvasItem(fadeFrom.item) { [weak self] valid in
                 guard let self else { return }
                 guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.hasAccess(), valid,
@@ -2612,12 +2621,6 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.pageFadeValidation = nil
                 self.pageFadeSource = fadeFrom
                 self.canvas.holdPage(fadeFrom.frame)
-                self.delayingPageNotice = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    guard let self, self.canvasRequest.isCurrent(generation), self.pageFadeSource != nil else { return }
-                    self.delayingPageNotice = false
-                    if self.status == .loading && self.canvas.pixelSize == .zero { self.renderNotice() }
-                }
             }
         }
         show(paused ?? (network ? .downloading(0) : .loading))
@@ -2644,7 +2647,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     if !valid { self.canvas.endFade(); self.delayingPageNotice = false }
                     // PhotoKit can stop returning the outgoing asset before its change reaches this window.
                     let fadeFrom = first && valid && ZoomableImageView.fadeTransition ? outgoing?.frame : nil
-                    if valid && outgoing != nil && !final {
+                    if paging && first && !final && !self.delayingPageNotice {
                         self.delayingPageNotice = true
                         self.renderNotice()
                     }
