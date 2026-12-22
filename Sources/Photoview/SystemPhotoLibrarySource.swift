@@ -1319,8 +1319,14 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
+        #if DEBUG || PAGING_TRACE
+        let scope = PagingTrace.requestScope
+        #endif
         operation.addExecutionBlock { [weak pending, access] in
             guard let pending, !pending.operation.isCancelled else { return }
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.queueStart)
+            #endif
             let operation = pending.operation
             let validSize = size.map {
                 $0 == PHImageManagerMaximumSize || ($0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0)
@@ -1330,6 +1336,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 return
             }
             guard !operation.isCancelled else { return }
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.request)
+            #endif
             let nativeID = start(access, asset, reportProgress, deliver)
             guard nativeID != PHInvalidImageRequestID else {
                 deliver([failure])
@@ -1343,6 +1352,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
+        #if DEBUG || PAGING_TRACE
+        scope?.mark(.queueEnter)
+        #endif
         (operationQueue ?? queue).addOperation(operation)
         return token
     }

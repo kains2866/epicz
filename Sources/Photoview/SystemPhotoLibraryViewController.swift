@@ -377,6 +377,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     /// arriving snapshot supersedes it, so only one reload runs at a time.
     private var pendingScopeReload = false
     private let canvasRequest = LibraryCanvasRequest()
+    #if DEBUG || PAGING_TRACE
+    let pagingTrace = PagingTrace.make()
+    private var navigationID = 0
+    private var requestTrace: PagingTrace.Scope?
+    #endif
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
@@ -1258,6 +1263,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             show(.ready)
         }
         source.stop()
+        #if DEBUG || PAGING_TRACE
+        pagingTrace?.flush()
+        #endif
     }
 
     @objc func openFolderPanel(_ sender: Any?) {
@@ -2027,6 +2035,12 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
+        #if DEBUG || PAGING_TRACE
+        if selected != item {
+            navigationID += 1
+            pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }?.mark(.input)
+        }
+        #endif
         if let writebackAssetID, writebackAssetID != item.id { clearWritebackHint() }
         if pendingSearchViewport?.item != item { pendingSearchViewport = nil }
         let searchViewport = pendingSearchViewport
@@ -2055,6 +2069,11 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if !sameVersion { preview.reset() }
         selected = item
         index = next
+        #if DEBUG || PAGING_TRACE
+        if !sameVersion {
+            pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }?.mark(.selected)
+        }
+        #endif
         if !sameVersion {
             if !restoredVersion { preview.clearPauses() }
             canvas.allowsZoom = !item.isVideo
@@ -2592,6 +2611,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         posterValidation = nil
         eyeZoom.reset()
         let pending = canvasRequest.cancel()
+        #if DEBUG || PAGING_TRACE
+        if pending != nil { requestTrace?.mark(.cancel) }
+        requestTrace = nil
+        #endif
         endPageFade()
         preview.cancelTransfer()
         if let pending { source.cancel(pending) }
@@ -2605,6 +2628,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         // cancelImage() already started this generation.
         let generation = canvasRequest.generation
         let paging = fadeFrom != nil && paused == nil
+        #if DEBUG || PAGING_TRACE
+        let trace = pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: generation) }
+        requestTrace = trace
+        #endif
         if paging, let fadeFrom {
             // PhotoKit validates asynchronously. Suppress the first notice before show(.loading).
             delayingPageNotice = true
@@ -2614,7 +2641,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                 self.delayingPageNotice = false
                 self.renderNotice()
             }
+            #if DEBUG || PAGING_TRACE
+            trace?.mark(.validationStart)
+            #endif
             pageFadeValidation = source.validateCanvasItem(fadeFrom.item) { [weak self] valid in
+                #if DEBUG || PAGING_TRACE
+                trace?.mark(.validationEnd)
+                #endif
                 guard let self else { return }
                 guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.hasAccess(), valid,
                        self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
@@ -2631,12 +2664,23 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             self.showDownloadProgress(next)
         }
         let finish: (LibraryImageResult) -> Void = { [weak self] result in
-            guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
+            #if DEBUG || PAGING_TRACE
+            trace?.mark(.callback)
+            #endif
+            guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else {
+                #if DEBUG || PAGING_TRACE
+                trace?.mark(.discard)
+                #endif
+                return
+            }
             switch result {
             case let .image(image, final):
                 let first = self.canvas.pixelSize == .zero
                 let outgoing = self.pageFadeSource
                 let install: (Bool) -> Void = { [weak self] valid in
+                    #if DEBUG || PAGING_TRACE
+                    if outgoing != nil { trace?.mark(.recheckEnd) }
+                    #endif
                     guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
                     self.pageFadeValidation = nil
                     if final {
@@ -2653,6 +2697,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     }
                     self.canvas.set(image: image, logicalSize: member == nil ? item.pixelSize : nil, resetToFit: first,
                                     isNew: first, draft: !final, fadeFrom: fadeFrom)
+                    #if DEBUG || PAGING_TRACE
+                    if first { trace?.mark(.firstPixel) }
+                    trace?.mark(final ? .final : .draft)
+                    #endif
                     if first {
                         if self.isPeeking { self.fitPeekWindow() }
                         else if let zoom = self.pendingZoom { self.canvas.applyViewState(zoom) }
@@ -2669,12 +2717,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     if final { self.clipboard.scheduleAnalysis() }
                 }
                 if let outgoing {
+                    #if DEBUG || PAGING_TRACE
+                    trace?.mark(.recheckStart)
+                    #endif
                     self.pageFadeValidation?.cancel()
                     self.pageFadeValidation = self.source.validateCanvasItem(outgoing.item, completion: install)
                 } else {
                     install(true)
                 }
             case .cloud:
+                #if DEBUG || PAGING_TRACE
+                trace?.mark(.cloud)
+                #endif
                 self.canvasRequest.finish(generation)
                 self.endPageFade()
                 if let paused {
@@ -2688,6 +2742,9 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.requestImage(network: true)
                 } else { self.show(.cloud) }
             case .failure:
+                #if DEBUG || PAGING_TRACE
+                trace?.mark(.failure)
+                #endif
                 self.canvasRequest.finish(generation)
                 self.endPageFade()
                 self.keepsDisplayLocal = self.keepsDisplayLocal || (!network && (self.searchRemembered != nil || self.reviewView != nil))
@@ -2699,7 +2756,13 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             preview.request(item, network: network, progress: progress, completion: finish)
         } else {
             requestedHDR = prefersHDR
+            #if DEBUG || PAGING_TRACE
+            let token = PagingTrace.$requestScope.withValue(trace) {
+                source.requestDisplay(item, hdr: requestedHDR, network: network, progress: progress, completion: finish)
+            }
+            #else
             let token = source.requestDisplay(item, hdr: requestedHDR, network: network, progress: progress, completion: finish)
+            #endif
             if !canvasRequest.accept(token, for: generation) { source.cancel(token) }
         }
     }
@@ -2758,6 +2821,10 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     }
 
     private func renderNotice() {
+        #if DEBUG || PAGING_TRACE
+        let hidden = notice.isHidden
+        defer { if hidden != notice.isHidden { requestTrace?.mark(notice.isHidden ? .noticeHidden : .notice) } }
+        #endif
         updateBrowseBar()
         let isLive = liveStatus != nil
         let text: String

@@ -272,6 +272,14 @@ enum SystemPhotoLibraryPreviewSelfTest {
             finish()
             check(canvas.debugGhostFrame == lastDisplayed && canvas.debugFadeDuration == 0.25,
                   "rapid paging fades from the last displayed photo, never the skipped one")
+            if let trace = viewer.pagingTrace {
+                let events = trace.eventsByNavigation.suffix(3)
+                check(events.map { $0.filter { $0 == .firstPixel }.count } == [1, 0, 1]
+                      && events.first?.contains(.draft) == true && events.last?.contains(.draft) == false
+                      && events.dropFirst().first?.contains(.discard) == true
+                      && events.dropFirst().first?.contains(.cancel) == true,
+                      "each displayed page has one first pixel and skipped pages own their cancellations and late results")
+            }
 
             press(.next)
             source.mainRequest?.finish(.failure)
