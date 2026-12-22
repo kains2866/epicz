@@ -385,6 +385,8 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
     typealias PageFadeSource = (item: LibraryImageItem, frame: ZoomableImageView.FadeFrame)
     // Only the current local paging request may use this detached outgoing frame.
     private var pageFadeSource: PageFadeSource?
+    // A skipped page can pass the candidate on, but never its permission to display it.
+    private var pendingPageSource: PageFadeSource?
     private var pageFadeValidation: DispatchWorkItem?
     private var posterValidation: DispatchWorkItem?
     private var posterValidationID: UUID?
@@ -2031,14 +2033,18 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
 
     private func display(_ next: Int, in assets: LibraryAssets, selectionChanged: Bool = true,
                          preservingOriginals: Bool = false, refreshed: Bool = false, localOnly: Bool = false,
-                         revealInStrip: Bool = true, paging: Bool = false, fromGallery: Bool = false) {
+                          revealInStrip: Bool = true, paging: Bool = false, fromGallery: Bool = false) {
+        #if DEBUG || PAGING_TRACE
+        let inputTime = CACurrentMediaTime()
+        #endif
         if !paging { endPageFade() }
         clearPagingHint()
         let item = assets.item(at: next)
         #if DEBUG || PAGING_TRACE
         if selected != item {
             navigationID += 1
-            pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }?.mark(.input)
+            let manual = paging && !slideshow.active && !isPeeking && selected?.media == .photo && item.media == .photo
+            pagingTrace.map { PagingTrace.Scope(trace: $0, navigationID: navigationID, generation: nil) }?.mark(manual ? .input : .nonManual, at: inputTime)
         }
         #endif
         if let writebackAssetID, writebackAssetID != item.id { clearWritebackHint() }
@@ -2048,7 +2054,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         if paging, mediaScopeReady, let selected, selected.id != item.id,
            selected.media == .photo, item.media == .photo, preview.member == nil, editor == nil, comparison == nil,
            !isPeeking, !slideshow.active, searchViewport == nil, reviewView == nil {
-            fadeFrom = canvas.fadeFrame().map { (selected, $0) } ?? pageFadeSource
+            fadeFrom = canvas.fadeFrame().map { (selected, $0) } ?? pageFadeSource ?? pendingPageSource
         }
         if item.isVideo {
             finishTemporaryPreview(restoringItem: false)
@@ -2601,6 +2607,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
         pageFadeValidation?.cancel()
         pageFadeValidation = nil
         pageFadeSource = nil
+        pendingPageSource = nil
         delayingPageNotice = false
         canvas.endFade()
     }
@@ -2644,14 +2651,16 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             #if DEBUG || PAGING_TRACE
             trace?.mark(.validationStart)
             #endif
+            pendingPageSource = fadeFrom
             pageFadeValidation = source.validateCanvasItem(fadeFrom.item) { [weak self] valid in
                 #if DEBUG || PAGING_TRACE
                 trace?.mark(.validationEnd)
                 #endif
-                guard let self else { return }
-                guard self.canvasRequest.isCurrent(generation), self.mediaScopeReady, self.hasAccess(), valid,
-                       self.canvas.pixelSize == .zero, self.pageFadeSource == nil else { return }
+                guard let self, self.canvasRequest.isCurrent(generation), self.selected == item,
+                      self.pendingPageSource != nil else { return }
+                self.pendingPageSource = nil
                 self.pageFadeValidation = nil
+                guard self.mediaScopeReady, self.hasAccess(), valid, self.canvas.pixelSize == .zero else { return }
                 self.pageFadeSource = fadeFrom
                 self.canvas.holdPage(fadeFrom.frame)
             }
@@ -2675,13 +2684,21 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
             }
             switch result {
             case let .image(image, final):
-                let first = self.canvas.pixelSize == .zero
+                self.pendingPageSource = nil
                 let outgoing = self.pageFadeSource
                 let install: (Bool) -> Void = { [weak self] valid in
                     #if DEBUG || PAGING_TRACE
                     if outgoing != nil { trace?.mark(.recheckEnd) }
                     #endif
-                    guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else { return }
+                    guard let self, self.canvasRequest.isCurrent(generation), self.selected == item, self.hasAccess() else {
+                        #if DEBUG || PAGING_TRACE
+                        trace?.mark(.discard)
+                        #endif
+                        return
+                    }
+                    // Draft and final callbacks may both have started a recheck before either installed.
+                    let first = self.canvas.pixelSize == .zero
+                    let approved = self.pageFadeSource
                     self.pageFadeValidation = nil
                     if final {
                         self.canvasRequest.finish(generation)
@@ -2690,7 +2707,7 @@ final class SystemPhotoLibraryViewController: NSViewController, NSMenuItemValida
                     self.pageFadeSource = nil
                     if !valid { self.canvas.endFade(); self.delayingPageNotice = false }
                     // PhotoKit can stop returning the outgoing asset before its change reaches this window.
-                    let fadeFrom = first && valid && ZoomableImageView.fadeTransition ? outgoing?.frame : nil
+                    let fadeFrom = first && valid && ZoomableImageView.fadeTransition ? approved?.frame : nil
                     if paging && first && !final && !self.delayingPageNotice {
                         self.delayingPageNotice = true
                         self.renderNotice()

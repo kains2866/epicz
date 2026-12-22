@@ -218,6 +218,23 @@ enum SystemPhotoLibraryPreviewSelfTest {
                                         space: CGColorSpaceCreateDeviceRGB(),
                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
             ZoomableImageView.fadeTransition = true
+            do {
+                let saved = defaults.object(forKey: "backdropStyle")
+                defer { defaults.set(saved, forKey: "backdropStyle") }
+                let probe = ZoomableImageView()
+                probe.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+                for style in [ZoomableImageView.BackdropStyle.black, .glass, .photo] {
+                    ZoomableImageView.backdropStyle = style
+                    probe.set(image: pixel, logicalSize: CGSize(width: 8, height: 12), resetToFit: true, isNew: false)
+                    guard let frame = probe.fadeFrame() else { return 1 }
+                    probe.set(image: nil, resetToFit: true, isNew: false)
+                    probe.holdPage(frame)
+                    probe.set(image: draft, resetToFit: true, isNew: true, fadeFrom: frame)
+                    check(probe.debugContentsAnimating == (style == .glass),
+                          "only a transparent held page needs to fade in the uncovered landscape edges (\(style))")
+                    probe.endFade()
+                }
+            }
             window.orderFront(nil)
             finish()
             canvas.zoom(toFitMultiple: 2)
@@ -274,12 +291,49 @@ enum SystemPhotoLibraryPreviewSelfTest {
                   "rapid paging fades from the last displayed photo, never the skipped one")
             if let trace = viewer.pagingTrace {
                 let events = trace.eventsByNavigation.suffix(3)
-                check(events.map { $0.filter { $0 == .firstPixel }.count } == [1, 0, 1]
-                      && events.first?.contains(.draft) == true && events.last?.contains(.draft) == false
-                      && events.dropFirst().first?.contains(.discard) == true
-                      && events.dropFirst().first?.contains(.cancel) == true,
+                let lifecycle: [PagingTrace.Event] = [.input, .selected, .firstPixel, .draft, .final, .cancel, .discard]
+                check(events.map { $0.filter(lifecycle.contains) } == [
+                    [.input, .selected, .firstPixel, .draft, .final],
+                    [.input, .selected, .cancel, .discard],
+                    [.input, .selected, .firstPixel, .final]
+                ],
                       "each displayed page has one first pixel and skipped pages own their cancellations and late results")
             }
+
+            var validations: [(String, (Bool) -> Void)] = []
+            source.galleryValidator = { asset, completion in
+                validations.append((asset.id, completion))
+                return nil
+            }
+            press(.next)
+            let skipped = source.mainRequest
+            press(.next)
+            source.galleryValidator = nil
+            check(validations.map(\.0) == ["0", "0"], "a second jump revalidates the last displayed frame")
+            validations.first?.1(true)
+            skipped?.finish(.image(draft, final: true))
+            check(canvas.currentImage == nil && canvas.debugGhostFrame == nil && !visibleHint(loading, in: viewer.view),
+                  "a skipped validation cannot authorize pixels or interrupt the next notice delay")
+            validations.dropFirst().first?.1(true)
+            check(canvas.debugGhostFrame != nil, "only the latest validation may restore the outgoing frame")
+            finish()
+            viewer.goFirst(nil)
+            finish()
+
+            press(.next)
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            firstFrames.removeAll()
+            canvas.debugOnSet = { image, isNew in if image != nil { firstFrames.append(isNew) } }
+            source.mainRequest?.finish(.image(draft, final: false))
+            finish()
+            source.galleryValidator = nil
+            validations.forEach { $0.1(true) }
+            canvas.debugOnSet = nil
+            check(firstFrames.filter { $0 }.count == 1 && canvas.unrotatedImage === pixel,
+                  "overlapping outgoing checks never start two transitions for the same target")
+            viewer.goFirst(nil)
+            finish()
 
             press(.next)
             source.mainRequest?.finish(.failure)

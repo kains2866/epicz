@@ -1298,11 +1298,21 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let pending = PendingPhotoKitRequest()
         let operation = pending.operation
         requests[token] = pending
+        #if DEBUG || PAGING_TRACE
+        let scope = PagingTrace.requestScope
+        #endif
         let deliver: ([Result]) -> Void = { [weak self, weak operation] results in
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.sourceCallback)
+            #endif
             DispatchQueue.main.async {
-                guard let self, let operation else { return }
                 for result in results {
-                    guard self.requests[token]?.operation === operation else { return }
+                    guard let self, let operation, self.requests[token]?.operation === operation else {
+                        #if DEBUG || PAGING_TRACE
+                        scope?.mark(.discard)
+                        #endif
+                        return
+                    }
                     if isFinal(result) { self.requests.removeValue(forKey: token) }
                     completion(result)
                 }
@@ -1319,9 +1329,6 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
-        #if DEBUG || PAGING_TRACE
-        let scope = PagingTrace.requestScope
-        #endif
         operation.addExecutionBlock { [weak pending, access] in
             guard let pending, !pending.operation.isCancelled else { return }
             #if DEBUG || PAGING_TRACE

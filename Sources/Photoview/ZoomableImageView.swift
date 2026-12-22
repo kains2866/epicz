@@ -335,7 +335,8 @@ final class ZoomableImageView: NSView {
         imageLayer.isHidden = (displayed == nil)
         CATransaction.commit()
         if let fade, let heldPage {
-            // The incoming pixels stay opaque. Fading both layers reveals the background midway.
+            // On glass the old page has no backing to cover the incoming photo's edges.
+            if heldPage.contents == nil && heldPage.backgroundColor == nil { fadeIn(duration: fade) }
             fadeOut(heldPage, duration: fade)
         } else if let fade, let outgoing {
             crossfade(from: outgoing, duration: fade)
@@ -552,6 +553,10 @@ final class ZoomableImageView: NSView {
         CATransaction.commit()
         fadeGhost = ghost
         fadeOut(ghost, duration: duration)
+        fadeIn(duration: duration)
+    }
+
+    private func fadeIn(duration: TimeInterval) {
         let inn = CABasicAnimation(keyPath: "opacity")
         inn.fromValue = 0
         inn.toValue = 1

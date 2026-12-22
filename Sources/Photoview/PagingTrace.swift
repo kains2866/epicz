@@ -5,7 +5,7 @@ import QuartzCore
 /// request scope before leaving the main thread, never the viewer itself.
 final class PagingTrace: @unchecked Sendable {
     enum Event: String {
-        case input, selected, validationStart, validationEnd, recheckStart, recheckEnd
+        case input, nonManual, selected, validationStart, validationEnd, recheckStart, recheckEnd, sourceCallback
         case queueEnter, queueStart, request, callback, firstPixel, draft, final
         case notice, noticeHidden, cancel, discard, cloud, failure
     }
@@ -13,9 +13,9 @@ final class PagingTrace: @unchecked Sendable {
         let trace: PagingTrace
         let navigationID: Int
         let generation: Int?
-        func mark(_ event: Event) {
+        func mark(_ event: Event, at: TimeInterval = CACurrentMediaTime()) {
             trace.record(window: trace.window, navigationID: navigationID, generation: generation,
-                         event: event, at: CACurrentMediaTime())
+                         event: event, at: at)
         }
     }
     @TaskLocal static var requestScope: Scope?
