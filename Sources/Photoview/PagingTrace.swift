@@ -49,7 +49,9 @@ final class PagingTrace: @unchecked Sendable {
         let lines = entries.map { e in
             "PagingTrace w=\(e.window) nav=\(e.id) gen=\(e.generation ?? -1) event=\(e.event.rawValue) t=\(e.time)"
         }
-        print((lines + ["PagingTrace dropped=\(omitted)"]).joined(separator: "\n"))
+        // Keep each batch together when the regression runner combines stdout and NSLog.
+        let batch = (lines + ["PagingTrace dropped=\(omitted)", ""]).joined(separator: "\n")
+        FileHandle.standardOutput.write(Data(batch.utf8))
     }
 }
 #endif
