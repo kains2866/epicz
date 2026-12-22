@@ -212,12 +212,76 @@ enum SystemPhotoLibraryPreviewSelfTest {
         // PhotoKit can complete later with a draft, a cloud result, or a failure.
         do {
             let fadeKey = "fadeTransition"
+            var clock = 0.0
+            defer { viewer.pagingCadence = PagingCadence() }
+            var cadence = PagingCadence(now: { clock })
+            let intervals = [0.0, 0.50, 0.70, 0.90, 0.95, 1.00, 2.00].map { time in
+                clock = time
+                return Int(cadence.duration() * 1000)
+            }
+            check(intervals == [250, 250, 250, 120, 120, 0, 250], "paging cadence uses two consecutive intervals")
+            folder.pagingCadence = PagingCadence(now: { clock })
+            _ = folder.pagingCadence.duration()
+            clock += 0.04
+            _ = folder.pagingCadence.duration()
+            clock += 0.04
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            check(folder.pagingCadence.duration() == 0 && viewer.pagingCadence.duration() == 0.25,
+                  "folder and library controllers keep independent cadence on the same clock")
+            folder.pagingCadence = PagingCadence()
+            viewer.pagingCadence = PagingCadence(now: { clock += 1; return clock })
             let savedFade = UserDefaults.standard.object(forKey: fadeKey)
             defer { UserDefaults.standard.set(savedFade, forKey: fadeKey) }
             guard let draft = CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
                                         space: CGColorSpaceCreateDeviceRGB(),
                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage() else { return 1 }
             ZoomableImageView.fadeTransition = true
+            do {
+                let saved = defaults.object(forKey: "backdropStyle")
+                defer { defaults.set(saved, forKey: "backdropStyle") }
+                let probe = ZoomableImageView()
+                probe.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+                for style in [ZoomableImageView.BackdropStyle.black, .glass, .photo] {
+                    ZoomableImageView.backdropStyle = style
+                    probe.set(image: pixel, logicalSize: CGSize(width: 8, height: 12), resetToFit: true, isNew: false)
+                    guard let frame = probe.fadeFrame() else { return 1 }
+                    probe.set(image: nil, resetToFit: true, isNew: false)
+                    probe.holdPage(frame)
+                    probe.set(image: draft, resetToFit: true, isNew: true, fadeFrom: frame)
+                    check(probe.debugContentsAnimating == (style == .glass),
+                          "only a transparent held page needs to fade in the uncovered landscape edges (\(style))")
+                    probe.endFade()
+                }
+                guard let alpha = CGContext(data: nil, width: 4, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage(),
+                      let blurred = ZoomableImageView.makeBackdrop(alpha) else { return 1 }
+                probe.allowsBackdrop = true
+                probe.backdropOverride = blurred
+                probe.set(image: alpha, resetToFit: true, isNew: false)
+                guard let frame = probe.fadeFrame() else { return 1 }
+                probe.set(image: nil, resetToFit: true, isNew: false)
+                probe.holdPage(frame)
+                probe.set(image: pixel, resetToFit: true, isNew: true, fadeFrom: frame)
+                check(probe.debugContentsAnimating, "transparent blurred backdrops do not expose the incoming edges")
+                probe.endFade()
+                guard let opaqueCtx = CGContext(data: nil, width: 4, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                                space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 1 }
+                opaqueCtx.setFillColor(CGColor(red: 0.4, green: 0.5, blue: 0.6, alpha: 1))
+                opaqueCtx.fill(CGRect(x: 0, y: 0, width: 4, height: 6))
+                guard let opaqueAlpha = opaqueCtx.makeImage(),
+                      let opaqueBlurred = ZoomableImageView.makeBackdrop(opaqueAlpha) else { return 1 }
+                probe.backdropOverride = opaqueBlurred
+                probe.set(image: opaqueAlpha, resetToFit: true, isNew: false)
+                guard let opaqueFrame = probe.fadeFrame() else { return 1 }
+                probe.set(image: nil, resetToFit: true, isNew: false)
+                probe.holdPage(opaqueFrame)
+                probe.set(image: pixel, resetToFit: true, isNew: true, fadeFrom: opaqueFrame)
+                check(!probe.debugContentsAnimating,
+                      "an opaque premultiplied backdrop keeps the incoming photo opaque during the fade")
+                probe.endFade()
+            }
             window.orderFront(nil)
             finish()
             canvas.zoom(toFitMultiple: 2)
@@ -226,9 +290,17 @@ enum SystemPhotoLibraryPreviewSelfTest {
             canvas.debugOnSet = { image, isNew in
                 if image != nil { firstFrames.append(isNew) }
             }
+            let loading = L10n.t("photoLibrary.loading", "正在载入…")
+            var validateOutgoing: ((Bool) -> Void)?
+            source.galleryValidator = { _, completion in validateOutgoing = completion; return nil }
             press(.next)
+            source.galleryValidator = nil
+            check(validateOutgoing != nil && !visibleHint(loading, in: viewer.view),
+                  "paging hides the loading notice while PhotoKit validates the outgoing frame")
+            validateOutgoing?(true)
             CATransaction.flush()
             RunLoop.main.run(until: Date().addingTimeInterval(0.045))
+            check(!visibleHint(loading, in: viewer.view), "the held photo stays free of loading text")
             check(source.mainRequest?.asset == "1" && viewer.status == .loading && canvas.currentImage == nil
                 && canvas.pixelSize == .zero && canvas.debugGhostFrame == outgoingFrame && canvas.debugFadeDuration == 0,
                 "pending local paging retains the visible frame without exposing old pixels as the target")
@@ -264,6 +336,105 @@ enum SystemPhotoLibraryPreviewSelfTest {
             finish()
             check(canvas.debugGhostFrame == lastDisplayed && canvas.debugFadeDuration == 0.25,
                   "rapid paging fades from the last displayed photo, never the skipped one")
+            if let trace = viewer.pagingTrace {
+                let events = trace.eventsByNavigation.suffix(3)
+                let lifecycle: [PagingTrace.Event] = [.input, .selected, .firstPixel, .draft, .final, .cancel, .discard]
+                check(events.map { $0.filter(lifecycle.contains) } == [
+                    [.input, .selected, .firstPixel, .draft, .final],
+                    [.input, .selected, .cancel, .discard],
+                    [.input, .selected, .firstPixel, .final]
+                ],
+                      "each displayed page has one first pixel and skipped pages own their cancellations and late results")
+            }
+
+            var validations: [(String, (Bool) -> Void)] = []
+            source.galleryValidator = { asset, completion in
+                validations.append((asset.id, completion))
+                return nil
+            }
+            press(.next)
+            let skipped = source.mainRequest
+            press(.next)
+            source.galleryValidator = nil
+            check(validations.map(\.0) == ["0", "0"], "a second jump revalidates the last displayed frame")
+            validations.first?.1(true)
+            skipped?.finish(.image(draft, final: true))
+            check(canvas.currentImage == nil && canvas.debugGhostFrame == nil && !visibleHint(loading, in: viewer.view),
+                  "a skipped validation cannot authorize pixels or interrupt the next notice delay")
+            validations.dropFirst().first?.1(true)
+            check(canvas.debugGhostFrame != nil, "only the latest validation may restore the outgoing frame")
+            finish()
+            viewer.goFirst(nil)
+            finish()
+
+            press(.next)
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            firstFrames.removeAll()
+            canvas.debugOnSet = { image, isNew in if image != nil { firstFrames.append(isNew) } }
+            source.mainRequest?.finish(.image(draft, final: false))
+            finish()
+            source.galleryValidator = nil
+            validations.forEach { $0.1(true) }
+            canvas.debugOnSet = nil
+            check(firstFrames.filter { $0 }.count == 1 && canvas.unrotatedImage === pixel,
+                  "overlapping outgoing checks never start two transitions for the same target")
+            press(.next)
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            source.mainRequest?.finish(.image(draft, final: false))
+            finish()
+            source.galleryValidator = nil
+            validations.reversed().forEach { $0.1(true) }
+            check(validations.count == 2 && canvas.unrotatedImage === pixel && viewer.status == .ready,
+                  "a delayed draft recheck cannot replace the final image")
+            viewer.goFirst(nil)
+            finish()
+
+            press(.next)
+            let pendingFinal = source.mainRequest
+            validations.removeAll()
+            source.galleryValidator = { asset, completion in validations.append((asset.id, completion)); return nil }
+            pendingFinal?.finish(.image(pixel, final: true))
+            source.galleryValidator = nil
+            viewer.revalidateSnapshot()
+            validations.first?.1(true)
+            check(canvas.currentImage == nil && canvas.debugGhostFrame == nil,
+                  "a queued recheck never installs pixels during scope validation")
+            source.loads.last?.finish([album], assets)
+            check(source.mainRequest?.token != pendingFinal?.token && source.mainRequest?.asset == "1",
+                  "an interrupted recheck reloads the same target after scope confirmation")
+            finish()
+            check(viewer.status == .ready && canvas.unrotatedImage === pixel, "the confirmed target cannot remain blank")
+            viewer.goFirst(nil)
+            let inFlight = source.mainRequest
+            viewer.revalidateSnapshot()
+            inFlight?.finish(.image(draft, final: true))
+            check(canvas.currentImage == nil, "scope validation rejects a still in flight")
+            source.loads.last?.finish([album], assets)
+            finish()
+            check(viewer.status == .ready && canvas.unrotatedImage === pixel, "a dropped still restarts after validation")
+            viewer.requestImage(network: true)
+            let authorized = source.mainRequest
+            viewer.revalidateSnapshot()
+            authorized?.finish(.image(draft, final: false))
+            check(authorized.map { !source.cancelled.contains($0.token) } == true && canvas.unrotatedImage === pixel,
+                  "a draft during scope validation cannot interrupt a user-authorized download")
+            authorized?.finish(.image(draft, final: true))
+            source.loads.last?.finish([album], assets)
+            check(source.mainRequest?.network == true && source.mainRequest?.token != authorized?.token,
+                  "a completed download rejected during validation retains its network intent for the same version")
+            finish()
+            viewer.requestImage(network: true)
+            viewer.revalidateSnapshot()
+            source.mainRequest?.finish(.image(draft, final: true))
+            if let cancel = cancelButton(in: viewer.view) { _ = cancel.sendAction(cancel.action, to: cancel.target) }
+            let requestsBeforeRestore = source.requests.filter(\.network).count
+            source.loads.last?.finish([album], assets)
+            check(viewer.status == .cloud && source.requests.filter(\.network).count == requestsBeforeRestore,
+                  "cancel during scope validation prevents a user-authorized download from restarting")
+            viewer.requestImage(network: false)
+            finish()
 
             press(.next)
             source.mainRequest?.finish(.failure)
@@ -313,9 +484,64 @@ enum SystemPhotoLibraryPreviewSelfTest {
             ZoomableImageView.fadeTransition = false
             press(.next)
             check(canvas.debugGhostFrame != nil && canvas.currentImage == nil, "direct switching also avoids an empty frame")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.36))
+            check(visibleHint(loading, in: viewer.view), "a slow page still shows loading feedback")
+            var directRechecks = 0
+            source.galleryValidator = { _, _ in directRechecks += 1; return nil }
+            source.mainRequest?.finish(.image(draft, final: false))
+            source.galleryValidator = nil
+            check(!visibleHint(loading, in: viewer.view) && canvas.unrotatedImage === draft
+                && canvas.debugGhostFrame == nil && directRechecks == 0,
+                  "the first preview clears slow loading feedback and skips outgoing rechecks when fades are off")
             finish()
             check(canvas.debugFadeDuration == 0 && canvas.debugGhostFrame == nil,
                   "disabling the shared setting skips the transition")
+            validateOutgoing = nil
+            source.galleryValidator = { _, completion in validateOutgoing = completion; return nil }
+            viewer.goFirst(nil)
+            source.galleryValidator = nil
+            RunLoop.main.run(until: Date().addingTimeInterval(0.36))
+            check(visibleHint(loading, in: viewer.view), "slow validation cannot suppress loading indefinitely")
+            source.mainRequest?.finish(.image(draft, final: false))
+            validateOutgoing?(true)
+            check(!visibleHint(loading, in: viewer.view) && canvas.debugGhostFrame == nil,
+                  "a preview arriving before validation clears the notice and prevents a late overlay")
+            finish()
+            ZoomableImageView.fadeTransition = true
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            clock += 1
+            for (target, gap, expected) in [(1, 0.2, 0.25), (2, 0.2, 0.25), (1, 0.2, 0.12), (2, 0.05, 0.12), (1, 0.05, 0.0)] {
+                clock += gap
+                viewer.select(target)
+                viewer.select(target)
+                var rechecks = 0
+                if expected == 0 {
+                    source.galleryValidator = { _, _ in rechecks += 1; return nil }
+                }
+                finish()
+                source.galleryValidator = nil
+                check(canvas.debugFadeDuration == expected && (expected != 0 || (canvas.debugGhostFrame == nil && rechecks == 0)),
+                      "manual selection ignores duplicate clicks, skips zero-fade rechecks, and adapts to the last two intervals (\(expected))")
+            }
+            // Live Photo still browsing keeps the manual cadence instead of resetting to 250 ms.
+            let mixedAssets = FakeAssets(count: 3, liveIDs: ["1"])
+            viewer.goFirst(nil)
+            finish()
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], mixedAssets)
+            finish()
+            viewer.pagingCadence = PagingCadence(now: { clock })
+            clock += 1
+            for (target, gap, expected) in [(1, 0.2, 0.25), (2, 0.2, 0.25), (1, 0.2, 0.12), (2, 0.05, 0.12), (1, 0.05, 0.0)] {
+                clock += gap
+                viewer.select(target)
+                finish()
+                check(canvas.debugFadeDuration == expected,
+                      "browsing Live Photo stills adapts fade cadence without resetting (\(expected))")
+            }
+            viewer.revalidateSnapshot()
+            source.loads.last?.finish([album], assets)
+            finish()
             viewer.goFirst(nil)
         }
         finish()

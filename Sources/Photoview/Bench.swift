@@ -7,7 +7,6 @@ enum BenchProbe {
     static var enabled = false
     static let traceNav = CommandLine.arguments.contains("--fadeseq")
     private static var navAt: CFAbsoluteTime?
-    private static var latencies: [Double] = []
     static var fullWidth = 0
     /// 每次翻页的序号、按下时刻；首个像素（草图或清晰图）与清晰图各自的到达延迟，按序号记
     private static var navSeq = 0
@@ -39,7 +38,6 @@ enum BenchProbe {
         log("adopt")
         guard enabled, let t = navAt else { return }
         let ms = (CFAbsoluteTimeGetCurrent() - t) * 1000
-        latencies.append(ms)
         firstPixel[navSeq] = ms
         navAt = nil
     }
@@ -55,7 +53,8 @@ enum BenchProbe {
     private static func stats(_ v: [Double]) -> String {
         let s = v.sorted()
         guard !s.isEmpty else { return "n=0" }
-        return String(format: "n=%d p50=%.0fms max=%.0fms", s.count, s[s.count / 2], s.last!)
+        let p95 = s[Int(ceil(0.95 * Double(s.count))) - 1]
+        return String(format: "n=%d p50=%.0fms p95=%.0fms max=%.0fms", s.count, s[s.count / 2], p95, s.last!)
     }
 
     static func footprintMB() -> Double {
@@ -80,7 +79,8 @@ enum BenchProbe {
         return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
     }
 
-    static func run(folder: String, open: (URL) -> Void, forward: @escaping () -> Void, zoomActual: @escaping () -> Void,
+    static func run(folder: String, open: (URL) -> Void, forward: @escaping () -> Void, backward: @escaping () -> Void,
+                    zoomActual: @escaping () -> Void,
                     state: @escaping () -> String = { "" }, hasImage: @escaping () -> Bool = { true },
                     capture: @escaping (String) -> Void = { _ in }, shownLevel: @escaping () -> String = { "" }) {
         enabled = true
@@ -109,6 +109,11 @@ enum BenchProbe {
         RunLoop.main.add(sampler, forMode: .common)
         let cpu0 = cpuSeconds()
         navigated()
+        let openSeq = navSeq
+        let fastSeq = (openSeq + 1)...(openSeq + 40)
+        let slowSeq = (fastSeq.upperBound + 1)...(fastSeq.upperBound + 20)
+        let leadSeq = (slowSeq.upperBound + 1)...(slowSeq.upperBound + 10)
+        let reverseSeq = (leadSeq.upperBound + 1)...(leadSeq.upperBound + 5)
         open(URL(fileURLWithPath: folder))
 
         // 每一步按点准时触发：asyncAfter 默认允许约 10% 的误差，2 秒后的 30ms 连按会被合并成三五个一批同时到，
@@ -134,7 +139,7 @@ enum BenchProbe {
         at(t) { phase = "fast" }
         // BENCH_SHOTS=<文件夹>：快翻到第 20、30 下时（下一下之前）和停下来 1 秒后各截一张本窗口，看草图摆得对不对
         let shots = env["BENCH_SHOTS"]
-        for k in 0..<40 {
+        for k in 0..<fastSeq.count {
             t += fastStep
             at(t) { navigated(); forward() }
             if let shots, k == 19 || k == 29 {
@@ -153,18 +158,31 @@ enum BenchProbe {
         t += 2.0
         var fastMB = 0.0
         at(t) { fastMB = footprintMB() }
-        // 正常浏览 10 次（800ms 一张）
+        // 正常浏览 20 次（800ms 一张）
         at(t) { phase = "slow" }
-        for _ in 0..<10 {
+        for _ in slowSeq {
             t += 0.8
             at(t) { navigated(); forward() }
         }
         t += 1.5
         var slowMB = 0.0
-        var slowLat: [Double] = []
+        at(t) { slowMB = footprintMB() }
+        // BENCH_REVERSE=1：按快翻间隔连续前进 10 次后立即后退 5 次，单独统计。
+        let reverse = env["BENCH_REVERSE"] == "1"
+        if reverse {
+            for _ in leadSeq {
+                t += fastStep
+                at(t) { phase = "lead"; navigated(); forward() }
+            }
+            for _ in reverseSeq {
+                t += fastStep
+                at(t) { phase = "reverse"; navigated(); backward() }
+            }
+            t += 2.0
+        }
         at(t) {
-            slowMB = footprintMB()
-            slowLat = Array(latencies.suffix(10))
+            navAt = nil
+            sharpPending = false
             phase = "zoom"
             zoomActual()
         }
@@ -179,23 +197,27 @@ enum BenchProbe {
             sampler.invalidate()
             pressureTimer?.invalidate()
             let zoomMB = footprintMB()
-            let sorted = slowLat.sorted()
-            let p = { (q: Double) -> Double in sorted.isEmpty ? -1 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))] }
-            let fast = latencies.dropFirst().dropLast(10).sorted()
-            let line = String(format: "BENCH open=%.0fMB afterFast=%.0fMB afterSlow=%.0fMB afterZoom1:1=%.0fMB peak=%.0fMB | slowNav p50=%.0fms max=%.0fms | fastNav shown=%d/40 | firstOpen=%.0fms | mainMaxStall=%.0fms | cpu=%.1fs | zoomedBackingWidth=%d",
-                              openMB, fastMB, slowMB, zoomMB, peak, p(0.5), sorted.last ?? -1,
-                              fast.count, latencies.first ?? -1, maxGap, cpuSeconds() - cpu0, fullWidth)
+            let slow = slowSeq.compactMap { firstPixel[$0] }
+            let fast = fastSeq.compactMap { firstPixel[$0] }
+            let line = String(format: "BENCH open=%.0fMB afterFast=%.0fMB afterSlow=%.0fMB afterZoom1:1=%.0fMB peak=%.0fMB | slowNav %@ | fastNav shown=%d/40 | firstOpen=%.0fms | mainMaxStall=%.0fms | cpu=%.1fs | zoomedBackingWidth=%d",
+                              openMB, fastMB, slowMB, zoomMB, peak, stats(slow),
+                              fast.count, firstPixel[openSeq] ?? -1, maxGap, cpuSeconds() - cpu0, fullWidth)
             print(line)
-            // 序号：1 = 打开，2...41 = 快翻，42...51 = 慢翻
-            let fastSeq = 2...41, slowSeq = 42...51
-            let line2 = "BENCH fastFirstPixel " + stats(fastSeq.compactMap { firstPixel[$0] })
-                + String(format: " | fastSharpAfterLastKey=%.0fms", sharpAt[41] ?? -1)
+            let line2 = "BENCH fastFirstPixel " + stats(fast) + " skipped=\(fastSeq.count - fast.count)"
+                + String(format: " | fastSharpAfterLastKey=%.0fms", sharpAt[fastSeq.upperBound] ?? -1)
                 + " | fastSharpSteps=\(fastSeq.filter { sharpAt[$0] != nil }.count)/40"
-                + " | slowFirstPixel " + stats(slowSeq.compactMap { firstPixel[$0] })
+                + " | slowFirstPixel " + stats(slow) + " skipped=\(slowSeq.count - slow.count)"
                 + " | slowSharp " + stats(slowSeq.compactMap { sharpAt[$0] })
                 + " | blankSamples=\(blankSamples)"
                 + (pressureTimer != nil ? " | pressure=\(env["BENCH_PRESSURE"] ?? "warning")@\(env["BENCH_PRESSURE_MS"]!)ms" : "")
             print(line2)
+            if reverse {
+                let lead = leadSeq.compactMap { firstPixel[$0] }
+                let back = reverseSeq.compactMap { firstPixel[$0] }
+                print("BENCH leadFirstPixel \(stats(lead)) skipped=\(leadSeq.count - lead.count)"
+                      + " | reverseFirstPixel \(stats(back)) skipped=\(reverseSeq.count - back.count)"
+                      + String(format: " | reverseSharpAfterLastKey=%.0fms", sharpAt[reverseSeq.upperBound] ?? -1))
+            }
             print("BENCH stallByPhase " + phaseGap.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value))ms" }.joined(separator: " "))
             fflush(stdout)
             NSApp.terminate(nil)

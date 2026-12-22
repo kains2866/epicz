@@ -75,6 +75,7 @@ final class ZoomableImageView: NSView {
     /// 照片没铺满时露出来的底：这张照片缩成几十像素再模糊、压暗后铺满整个视图
     private let backdropLayer = CALayer()
     private var backdropGeneration = 0
+    private var backdropOpaque = false
     /// 只有主看图界面用磨砂底；并排对比、修图前后对比要比颜色，保持纯黑
     var allowsBackdrop = false { didSet { refreshBackdrop() } }
     /// 全屏时的「磨砂玻璃」：窗口后面没东西可透，改用照片的明暗（去掉颜色）模糊出来当底
@@ -295,7 +296,8 @@ final class ZoomableImageView: NSView {
     /// logicalSize 是原图尺寸，newSrc 可以是它的降采样版本；不传则按 newSrc 本身尺寸。
     /// draft：低清草图，随后会被同一张的清晰图（isNew = false）原位替换
     func set(image newSrc: CGImage?, logicalSize size: CGSize? = nil, resetToFit: Bool, isNew: Bool, draft: Bool = false,
-             fadeFrom previousFrame: FadeFrame? = nil, initialViewState: ViewState? = nil) {
+             fadeFrom previousFrame: FadeFrame? = nil, initialViewState: ViewState? = nil,
+             manualFadeDuration: TimeInterval? = nil) {
         stopAnimation()
         debugOnSet?(newSrc, isNew)
         showingDraft = draft
@@ -322,7 +324,9 @@ final class ZoomableImageView: NSView {
             updateTransparencyGrid()
         }
         // 换图默认直接切换；打开「翻页渐变」或幻灯片放映时淡入淡出
-        let fade: TimeInterval? = isNew ? (pendingFadeDuration ?? (Self.fadeTransition ? 0.25 : nil)) : nil
+        // nil inherits the setting, zero removes the old layer without scheduling an animation.
+        let duration = pendingFadeDuration ?? (Self.fadeTransition ? (manualFadeDuration ?? 0.25) : 0)
+        let fade: TimeInterval? = isNew && duration > 0 ? duration : nil
         if isNew { pendingFadeDuration = nil }
         // 草图换清晰图是同一张照片原位替换：翻页渐变还没走完就让它接着走
         let heldPage = previousFrame != nil && fade != nil ? fadeGhost : nil
@@ -335,7 +339,8 @@ final class ZoomableImageView: NSView {
         imageLayer.isHidden = (displayed == nil)
         CATransaction.commit()
         if let fade, let heldPage {
-            // The incoming pixels stay opaque. Fading both layers reveals the background midway.
+            // On glass the old page has no backing to cover the incoming photo's edges.
+            if !heldPage.isOpaque { fadeIn(duration: fade) }
             fadeOut(heldPage, duration: fade)
         } else if let fade, let outgoing {
             crossfade(from: outgoing, duration: fade)
@@ -437,6 +442,7 @@ final class ZoomableImageView: NSView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             backdropLayer.contents = fixed
+            backdropOpaque = Self.isOpaqueBackdrop(fixed)
             backdropLayer.isHidden = false
             CATransaction.commit()
             return
@@ -444,11 +450,13 @@ final class ZoomableImageView: NSView {
         guard allowsBackdrop, !showingVideo, Self.backdropStyle == .photo || monoBackdrop, let src = image else {
             backdropLayer.isHidden = true
             backdropLayer.contents = nil
+            backdropOpaque = false
             return
         }
         let mono = monoBackdrop
         Self.backdropQueue.async { [weak self] in
             let blurred = Self.makeBackdrop(src, mono: mono)
+            let opaque = blurred.map(Self.isOpaqueBackdrop) ?? false
             DispatchQueue.main.async {
                 guard let self, self.backdropGeneration == gen else { return }
                 if let fade, fade > 0, !self.backdropLayer.isHidden {
@@ -460,10 +468,27 @@ final class ZoomableImageView: NSView {
                 CATransaction.begin()
                 CATransaction.setDisableActions(fade == nil)
                 self.backdropLayer.contents = blurred
+                self.backdropOpaque = opaque
                 self.backdropLayer.isHidden = blurred == nil
                 CATransaction.commit()
             }
         }
+    }
+
+    private static func isOpaqueBackdrop(_ image: CGImage) -> Bool {
+        guard ImageLoader.hasAlphaChannel(image) else { return true }
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, w * h <= 65_536,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let base = ctx.data else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = base.assumingMemoryBound(to: UInt8.self)
+        for offset in stride(from: 3, to: w * h * 4, by: 4) {
+            if bytes[offset] < 255 { return false }
+        }
+        return true
     }
 
     /// 缩到 64 像素宽，高斯模糊，保留六成五亮度、略加饱和（和 iPhone 上照片模糊做背景的感觉接近）；
@@ -502,6 +527,7 @@ final class ZoomableImageView: NSView {
         fileprivate let frame: CGRect
         fileprivate let usesEDR: Bool
         fileprivate let backdrop: Any?
+        fileprivate let backdropOpaque: Bool
         fileprivate let background: CGColor?
     }
 
@@ -511,7 +537,8 @@ final class ZoomableImageView: NSView {
         var usesEDR = false
         if #available(macOS 14, *) { usesEDR = imageLayer.wantsExtendedDynamicRangeContent }
         return FadeFrame(contents: contents, frame: imageLayer.frame, usesEDR: usesEDR,
-                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, background: imageLayer.backgroundColor)
+                         backdrop: backdropLayer.isHidden ? nil : backdropLayer.contents, backdropOpaque: backdropOpaque,
+                         background: imageLayer.backgroundColor)
     }
 
     private func outgoingPhoto(_ previous: FadeFrame) -> CALayer {
@@ -535,6 +562,7 @@ final class ZoomableImageView: NSView {
         page.contentsGravity = .resizeAspectFill
         page.masksToBounds = true
         if previous.backdrop == nil && Self.backdropStyle != .glass { page.backgroundColor = NSColor.black.cgColor }
+        page.isOpaque = previous.backdrop == nil ? page.backgroundColor != nil : previous.backdropOpaque
         page.addSublayer(outgoingPhoto(previous))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -552,6 +580,10 @@ final class ZoomableImageView: NSView {
         CATransaction.commit()
         fadeGhost = ghost
         fadeOut(ghost, duration: duration)
+        fadeIn(duration: duration)
+    }
+
+    private func fadeIn(duration: TimeInterval) {
         let inn = CABasicAnimation(keyPath: "opacity")
         inn.fromValue = 0
         inn.toValue = 1

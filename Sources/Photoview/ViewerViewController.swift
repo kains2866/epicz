@@ -202,6 +202,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
         return 0
     }
     private var generation = 0
+    var pagingCadence = PagingCadence()
+    private var manualFade: (generation: Int, duration: TimeInterval)?
     private let slideshow = ViewerPeekSlideshowCoordinator()
     var isProcessing = false {
         didSet { if oldValue != isProcessing { refreshExportControl() } }
@@ -835,6 +837,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         guard let window = view.window, peekSaved == nil, folder.current != nil,
               !window.styleMask.contains(.fullScreen) else { return false }
         if holdTransition(.peek, resume: { $0.imageView.enterPeek() }) { return false }
+        pagingCadence.reset()
         peekSaved = (window.frame, window.minSize, filmstrip.isHidden, exifPanel.isHidden)
         updateInspectLayout()
         refreshDefaultPrompt()
@@ -1567,6 +1570,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         #endif
         prefetchedURLs.removeAll()
         generation += 1
+        pagingCadence.reset()
         session.cancelRendering()
         endRapidPaging()
         #if FLIPIC_PRO
@@ -1657,7 +1661,8 @@ final class ViewerViewController: NSViewController, GalleryHost {
     /// 未命中时先把手头最好的低清图（草图、胶片条缩略图）放上去，每按一下画面都跟着换，清晰图到了原位替换。
     /// 快速连翻（翻页比清晰预览解得快）时只解草图，停下来才解清晰图。
     /// 主线程只做缓存查询，文件 I/O 与解码全部在限流队列里
-    func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil, filmstripAlreadySelected: Bool = false) {
+    func showImage(resetToFit: Bool, pairZoom: ZoomableImageView.ViewState? = nil, filmstripAlreadySelected: Bool = false,
+                   manualPage: Bool = false) {
         guard !volumeOffline else { return }
         invalidateLUTSource()
         #if !FLIPIC_PRO
@@ -1665,6 +1670,13 @@ final class ViewerViewController: NSViewController, GalleryHost {
         beforeAfterComparison.close()
         #endif
         generation += 1
+        if manualPage && !advancingSlideshow && !slideshowActive && !isPeeking && !currentIsVideo && cleanup == nil && mainViewerActive {
+            imageView.pendingFadeDuration = nil
+            manualFade = (generation, pagingCadence.duration())
+        } else {
+            manualFade = nil
+            if currentIsVideo || pairZoom != nil { pagingCadence.reset() }
+        }
         imageView.stopAnimation()
         pendingPairZoom = pairZoom
         let gen = generation
@@ -2238,7 +2250,9 @@ final class ViewerViewController: NSViewController, GalleryHost {
     func adoptDisplay(_ image: CGImage, logicalSize: CGSize, resetToFit: Bool, isNew: Bool, draft: Bool = false) {
         folder.setCurrentPixelSize(logicalSize)
         lutSourceURL = folder.current?.url
-        imageView.set(image: image, logicalSize: logicalSize, resetToFit: resetToFit, isNew: isNew, draft: draft)
+        let duration = manualFade?.generation == generation ? manualFade?.duration : nil
+        imageView.set(image: image, logicalSize: logicalSize, resetToFit: resetToFit, isNew: isNew, draft: draft,
+                      manualFadeDuration: duration)
         refreshModeControls()
         if isNew {
             BenchProbe.adopted()
@@ -2557,7 +2571,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         let before = folder.index
         folder.go(delta)
         if folder.index != before { resetSelectionReview() }
-        showImage(resetToFit: false)
+        showImage(resetToFit: false, manualPage: folder.index != before)
     }
 
     /// 多选时翻页：跳到上一张 / 下一张选中的。返回 false 表示没在多选，照常翻页
@@ -2580,7 +2594,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         #endif
         keepStripSelection = true
         folder.jump(to: target)
-        showImage(resetToFit: false)
+        showImage(resetToFit: false, manualPage: target != cur)
         keepStripSelection = false
         if let pos = picked.firstIndex(of: target) {
             flashPagingHint(.pickedPosition(pos + 1, of: picked.count))
@@ -2601,7 +2615,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         showFirstAfterResort = false
         notePagingStep()
         folder.jump(to: index)
-        showImage(resetToFit: false)
+        showImage(resetToFit: false, manualPage: true)
     }
 
     @objc func toggleRawJPEGMerge(_ sender: Any?) {
@@ -3104,7 +3118,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
         cv.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
         if show != folder.index {
             folder.jump(to: show)
-            showImage(resetToFit: false)
+            showImage(resetToFit: false, manualPage: true)
         } else if selected.count == 1 {
             stripAnchor = nil
         }
@@ -3501,6 +3515,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
     }
 
     private func presentGallery() {
+        pagingCadence.reset()
         freezeFolderSearch()
         let indices = IndexSet(filmstrip.collectionView.selectionIndexPaths.map(\.item).filter { folder.items.indices.contains($0) })
         let selection = GallerySelection(current: folder.index, selected: indices, anchor: stripAnchor)
@@ -3822,6 +3837,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
               let folderURL = folder.folderURL else { return }
         freezeFolderSearch()
         let source = folder.cleanupSource()
+        pagingCadence.reset()
         exitCompare(releaseSearch: false)
         video.clear()
         stopSlideshow()
@@ -4099,6 +4115,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
 
     private func startSlideshow() {
         guard !slideshowActive, !holdTransition(.slideshow, resume: { $0.startSlideshow() }) else { return }
+        pagingCadence.reset()
         exitCompare()
         imageView.endPeek()
         if let window = view.window, !window.styleMask.contains(.fullScreen) {
@@ -5817,6 +5834,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             return
         }
         freezeFolderSearch()
+        pagingCadence.reset()
         video.clear()
         if slideshowActive { stopSlideshow() }
         imageView.endPeek()

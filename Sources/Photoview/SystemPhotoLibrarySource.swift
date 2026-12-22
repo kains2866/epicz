@@ -1298,11 +1298,21 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         let pending = PendingPhotoKitRequest()
         let operation = pending.operation
         requests[token] = pending
+        #if DEBUG || PAGING_TRACE
+        let scope = PagingTrace.requestScope
+        #endif
         let deliver: ([Result]) -> Void = { [weak self, weak operation] results in
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.sourceCallback)
+            #endif
             DispatchQueue.main.async {
-                guard let self, let operation else { return }
                 for result in results {
-                    guard self.requests[token]?.operation === operation else { return }
+                    guard let self, let operation, self.requests[token]?.operation === operation else {
+                        #if DEBUG || PAGING_TRACE
+                        scope?.mark(.discard)
+                        #endif
+                        return
+                    }
                     if isFinal(result) { self.requests.removeValue(forKey: token) }
                     completion(result)
                 }
@@ -1321,6 +1331,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
         }
         operation.addExecutionBlock { [weak pending, access] in
             guard let pending, !pending.operation.isCancelled else { return }
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.queueStart)
+            #endif
             let operation = pending.operation
             let validSize = size.map {
                 $0 == PHImageManagerMaximumSize || ($0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0)
@@ -1330,6 +1343,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 return
             }
             guard !operation.isCancelled else { return }
+            #if DEBUG || PAGING_TRACE
+            scope?.mark(.request)
+            #endif
             let nativeID = start(access, asset, reportProgress, deliver)
             guard nativeID != PHInvalidImageRequestID else {
                 deliver([failure])
@@ -1343,6 +1359,9 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
         }
+        #if DEBUG || PAGING_TRACE
+        scope?.mark(.queueEnter)
+        #endif
         (operationQueue ?? queue).addOperation(operation)
         return token
     }

@@ -92,6 +92,7 @@ extension SystemPhotoLibraryViewController {
     func beginPeek() -> Bool {
         guard let window = view.window, let selected, canvas.debugHasImage, canUseCanvasPhoto,
               comparison == nil, !isPeeking, !slideshow.active, !presentation(in: window).entering, !window.styleMask.contains(.fullScreen) else { return false }
+        pagingCadence.reset()
         endPageFade()
         stopMotion()
         peek = (window.frame, window.minSize, selected.id, canvas.viewState)
@@ -157,6 +158,7 @@ extension SystemPhotoLibraryViewController {
     @objc func toggleSlideshow(_ sender: Any?) {
         if slideshow.active { stopSlideshow(); return }
         guard canStartSlideshow, let window = view.window, window.attachedSheet == nil, !presentation(in: window).exiting else { return }
+        pagingCadence.reset()
         endPageFade()
         stopMotion()
         canvas.endPeek()
