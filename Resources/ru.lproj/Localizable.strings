@@ -2058,6 +2058,7 @@ Return  Переименовать текущее изображение
 "gallery.fit" = "Вписать";
 "gallery.fill" = "Заполнить";
 "gallery.size" = "Размер миниатюр в галерее";
+"gallery.columns" = "%d в ряду";
 "gallery.open" = "Открыть одно фото";
 "gallery.focus" = "В фокусе объект %d";
 "gallery.previewFailed" = "Не удалось загрузить превью.";

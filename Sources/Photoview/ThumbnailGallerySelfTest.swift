@@ -11,6 +11,10 @@ enum ThumbnailGallerySelfTest {
             if !ok { failures += 1; NSLog("GALLERY FAIL %@", message) }
         }
         check(NSApp.mainMenu != nil, "real main menu installed")
+        check(abs(GallerySlider.snapped(0.38) - 0.4) < 1e-9 && GallerySlider.snapped(0.12) == 0.1,
+              "mouse tracking snaps to the nearest grid increment")
+        check(GallerySlider.snapped(1.0999) == 1 && GallerySlider.snapped(1.1) == 1.1,
+              "snapping never opens a photo short of the endpoint")
         for name in ["pair.dng", "LIVE_0001.jpg", "LIVE_0001.mov", "independent-video.mp4"] {
             check(FileManager.default.isReadableFile(atPath: fixtures.appendingPathComponent(name).path), name)
         }
@@ -612,6 +616,25 @@ enum ThumbnailGallerySelfTest {
             slider.doubleValue = slider.maxValue
             slider.sendAction(slider.action, to: slider.target)
             check(folder.gallery.active && slider.doubleValue == 1, "a keyboard slider step cannot open a photo")
+            folder.view.layoutSubtreeIfNeeded()
+            func mouse(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent? {
+                let point = slider.convert(CGPoint(x: x, y: slider.bounds.midY), to: nil)
+                return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            }
+            if let cell = slider.cell as? NSSliderCell,
+               let down = mouse(.leftMouseDown, x: cell.knobRect(flipped: slider.isFlipped).midX),
+               let drag = mouse(.leftMouseDragged, x: slider.bounds.midX * 0.92),
+               let up = mouse(.leftMouseUp, x: slider.bounds.midX * 0.92) {
+                NSApp.postEvent(up, atStart: true)
+                NSApp.postEvent(drag, atStart: true)
+                slider.mouseDown(with: down)
+                check(folder.gallery.active && abs(GalleryPreferences.size - 0.5) < 1e-9 && slider.doubleValue == GalleryPreferences.size,
+                      "native drag commits 0.5 on release (width \(slider.bounds.width), value \(slider.doubleValue), saved \(GalleryPreferences.size))")
+                GalleryPreferences.size = 1
+                SettingsWindowController.notify(.gallery)
+            } else { check(false, "native slider drag events") }
         } else { check(false, "gallery slider available") }
         folder.gallery.panel?.beginZoom(at: nil)
         folder.gallery.panel?.updateZoom(by: 0.2)

@@ -2058,6 +2058,7 @@ Return  表示中の画像を名称変更
 "gallery.fit" = "全体を表示";
 "gallery.fill" = "枠いっぱいに表示";
 "gallery.size" = "ギャラリーのサムネイルサイズ";
+"gallery.columns" = "1 行に %d 枚";
 "gallery.open" = "1枚の写真を開く";
 "gallery.focus" = "%d 番目の項目にフォーカス";
 "gallery.previewFailed" = "プレビューを読み込めませんでした。";

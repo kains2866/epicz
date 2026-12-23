@@ -2058,6 +2058,7 @@ Açmak için klasör veya resim sürükleyin";
 "gallery.fit" = "Sığdır";
 "gallery.fill" = "Doldur";
 "gallery.size" = "Galerideki küçük resim boyutu";
+"gallery.columns" = "Satır başına %d";
 "gallery.open" = "Tek Fotoğraf Aç";
 "gallery.focus" = "Odak %d. öğede";
 "gallery.previewFailed" = "Önizleme yüklenemedi.";

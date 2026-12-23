@@ -2058,6 +2058,7 @@ Déposez un dossier ou une image pour ouvrir";
 "gallery.fit" = "Ajuster";
 "gallery.fill" = "Remplir";
 "gallery.size" = "Taille des vignettes de la galerie";
+"gallery.columns" = "%d par ligne";
 "gallery.open" = "Ouvrir une seule photo";
 "gallery.focus" = "Focus sur l’élément %d";
 "gallery.previewFailed" = "Impossible de charger l’aperçu.";

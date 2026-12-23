@@ -40,23 +40,42 @@ private final class GalleryGrid: NSCollectionView {
 }
 
 private final class GallerySliderCell: NSSliderCell {
+    private var slider: GallerySlider? { controlView as? GallerySlider }
+    private var expanded: Bool { slider?.hovered == true || slider?.tracking == true }
+
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         let knob = knobRect(flipped: flipped)
-        let track = CGRect(x: rect.minX, y: (controlView?.bounds.midY ?? knob.midY) - 1.5, width: rect.width, height: 3)
+        let height: CGFloat = expanded ? 3 : 2
+        let track = CGRect(x: rect.minX, y: (controlView?.bounds.midY ?? knob.midY) - height / 2, width: rect.width, height: height)
         Theme.overlay(0.18).setFill()
         NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
         let rtl = controlView?.userInterfaceLayoutDirection == .rightToLeft
-        let active = CGRect(x: rtl ? knob.midX : track.minX, y: track.minY,
-                            width: max(0, rtl ? track.maxX - knob.midX : knob.midX - track.minX), height: 3)
+        let x = slider?.displayX ?? knob.midX
+        let active = CGRect(x: rtl ? x : track.minX, y: track.minY,
+                            width: max(0, rtl ? track.maxX - x : x - track.minX), height: height)
         NSColor.labelColor.withAlphaComponent(0.68).setFill()
         NSBezierPath(roundedRect: active, xRadius: 1.5, yRadius: 1.5).fill()
+        guard slider?.tracking == true else { return }
+        let travel = max(0, track.width - knob.width)
+        NSColor.secondaryLabelColor.setFill()
+        for i in 0...GallerySlider.intervals {
+            let x = track.minX + knob.width / 2 + travel * CGFloat(i) / CGFloat(GallerySlider.intervals)
+            NSBezierPath(rect: CGRect(x: x.rounded() - 0.5, y: track.midY - 3, width: 1, height: 6)).fill()
+        }
     }
 
     override func drawKnob(_ rect: NSRect) {
-        let radius: CGFloat = isHighlighted ? 7 : 6
-        Theme.gray(dark: 0.94, light: 0.15).setFill()
+        let opening = slider?.tracking == true && doubleValue >= maxValue
+        let width: CGFloat = opening ? 22 : (expanded ? 18 : 16)
+        let height: CGFloat = opening ? 16 : (expanded ? 12 : 10)
         let centerY = controlView?.bounds.midY ?? rect.midY
-        NSBezierPath(ovalIn: CGRect(x: rect.midX - radius, y: centerY - radius, width: 2 * radius, height: 2 * radius)).fill()
+        let thumb = CGRect(x: (slider?.displayX ?? rect.midX) - width / 2, y: centerY - height / 2, width: width, height: height)
+        Theme.gray(dark: 0.96, light: 0.15).setFill()
+        NSBezierPath(roundedRect: thumb, xRadius: 3, yRadius: 3).fill()
+        if opening {
+            Theme.gray(dark: 0.15, light: 0.96).setStroke()
+            NSBezierPath(roundedRect: thumb.insetBy(dx: 5, dy: 4), xRadius: 1, yRadius: 1).stroke()
+        }
     }
 }
 
@@ -115,15 +134,92 @@ private final class GalleryModeSwitch: NSView {
     }
 }
 
-private final class GallerySlider: NSSlider {
+final class GallerySlider: NSSlider {
+    static let intervals = 11 // Ten grid increments and a separate single-photo endpoint.
+    static let step = 1.0 / Double(intervals - 1)
+    static func snapped(_ value: Double) -> Double {
+        // Only reaching the physical end can open the photo on release.
+        if value >= 1 + step { return 1 + step }
+        return min(1, (value / step).rounded() * step)
+    }
     weak var gallery: ThumbnailGalleryView?
     private(set) var tracking = false
+    private(set) var hovered = false
+    override var alignmentRectInsets: NSEdgeInsets {
+        let insets = super.alignmentRectInsets
+        return NSEdgeInsets(top: 0, left: insets.left, bottom: 0, right: insets.right)
+    }
+    private(set) var displayX: CGFloat?
+    private var transition: Timer?
+    private var targetX: CGFloat?
+    // Interpolate only the thumb and track. The collection lays out once per stop.
+    private func animateToStop() {
+        guard let cell = cell as? NSSliderCell else { return }
+        let end = cell.knobRect(flipped: isFlipped).midX
+        guard let start = displayX ?? targetX, targetX != end else { return }
+        targetX = end
+        transition?.invalidate()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { displayX = nil; return }
+        displayX = start
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            let remaining = max(0, 1 - (CACurrentMediaTime() - began) / 0.095)
+            self.displayX = end + (start - end) * remaining * remaining
+            self.needsDisplay = true
+            if remaining == 0 { timer.invalidate() }
+        }
+        transition = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    private var hoverArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
     override func mouseDown(with event: NSEvent) {
+        guard let window, let gallery, !gallery.trackingZoom, let cell = cell as? NSSliderCell else { return }
+        gallery.beginZoom(at: nil)
+        guard gallery.trackingZoom else { return }
         tracking = true
-        gallery?.beginZoom(at: nil)
-        super.mouseDown(with: event)
+        let knob = cell.knobRect(flipped: isFlipped)
+        targetX = knob.midX
+        needsDisplay = true
+        let first = convert(event.locationInWindow, from: nil)
+        let grabbed = knob.contains(first)
+        let initial = doubleValue
+        let offset = grabbed ? first.x - knob.midX : 0
+        let inset = knob.width / 2
+        let travel = max(1, bounds.width - knob.width)
+        // Map each event from its absolute position so snapping cannot accumulate drag error.
+        var current = event
+        while gallery.trackingZoom {
+            let point = convert(current.locationInWindow, from: nil)
+            let fraction = min(1, max(0, (point.x - offset - inset) / travel))
+            let value = (userInterfaceLayoutDirection == .rightToLeft ? 1 - fraction : fraction) * maxValue
+            let next = grabbed && abs(point.x - first.x) < 1 ? initial : Self.snapped(value)
+            if next != doubleValue || current.type == .leftMouseDown {
+                doubleValue = next
+                animateToStop()
+                sendAction(action, to: target)
+            }
+            guard current.type != .leftMouseUp,
+                  let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            current = nextEvent
+        }
+        transition?.invalidate()
+        displayX = nil
+        targetX = nil
         tracking = false
-        gallery?.finishZoom()
+        hovered = bounds.contains(convert(current.locationInWindow, from: nil))
+        needsDisplay = true
+        gallery.hideSliderHint()
+        gallery.finishZoom()
     }
 }
 
@@ -170,6 +266,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let bar = NSStackView()
     private let counter = NSTextField(labelWithString: "")
     private let slider = GallerySlider()
+    private let sliderHint = NSTextField(labelWithString: "")
     private let plus = ToolbarButton()
     private let minus = ToolbarButton()
     private let open = ToolbarButton()
@@ -210,7 +307,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private var suspended = false
     private var fill = GalleryPreferences.fill
     private var markOverrides = [GalleryID: Bool]()
-    private let step = 0.1
+    private let step = GallerySlider.step
     private var endpoint: Double { 1 + step }
     var trackingZoom: Bool { zoomAnchor != nil }
     var canEnlarge: Bool { !trackingZoom && !suspended && committing == nil && slider.doubleValue < 1 }
@@ -300,7 +397,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         compactWidth.isActive = true
         syncMode()
         bar.addArrangedSubview(compactMode)
-        button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)
+        button("square.grid.3x3", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)
         slider.gallery = self
         slider.cell = GallerySliderCell()
         slider.maxValue = endpoint
@@ -316,7 +413,16 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         preferredWidth.priority = .defaultHigh - 1
         preferredWidth.isActive = true
         slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button("plus.magnifyingglass", ShortcutAction.zoomIn.title, #selector(larger), control: plus)
+        button("square.grid.2x2", ShortcutAction.zoomIn.title, #selector(larger), control: plus)
+        sliderHint.isHidden = true
+        sliderHint.alignment = .center
+        sliderHint.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        sliderHint.textColor = .white
+        sliderHint.wantsLayer = true
+        sliderHint.layer?.backgroundColor = NSColor(white: 0.16, alpha: 0.96).cgColor
+        sliderHint.layer?.cornerRadius = 7
+        sliderHint.setAccessibilityElement(false)
+        addSubview(sliderHint)
         refresh()
     }
     required init?(coder: NSCoder) { nil }
@@ -351,6 +457,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     func takeFocus() { window?.makeFirstResponder(grid) }
 
     func suspend() {
+        hideSliderHint()
         revision &+= 1
         pendingFolder = nil
         pendingOpen = nil
@@ -519,7 +626,17 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             counter.setAccessibilityValueDescription(summary)
             NSAccessibility.post(element: counter, notification: .valueChanged)
         }
-        slider.setAccessibilityValueDescription(opening ? GalleryPreferences.openTitle : nil)
+        let sizeText = opening ? GalleryPreferences.openTitle : L10n.f("gallery.columns", "每行 %d 张", columns)
+        slider.setAccessibilityValueDescription(sizeText)
+        if slider.tracking && trackingZoom, let cell = slider.cell as? NSSliderCell {
+            sliderHint.stringValue = sizeText
+            let knob = slider.convert(cell.knobRect(flipped: slider.isFlipped), to: self)
+            let size = sliderHint.intrinsicContentSize
+            let width = size.width + 18
+            let x = max(4, min(bounds.width - width - 4, knob.midX - width / 2))
+            sliderHint.frame = CGRect(x: x.rounded(), y: bar.frame.maxY + 7, width: width, height: size.height + 8)
+            sliderHint.isHidden = false
+        } else { hideSliderHint() }
         for case let cell as ThumbnailGalleryItem in grid.visibleItems() { update(cell) }
     }
     @objc private func scrolled() {
@@ -632,6 +749,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         SettingsWindowController.notify(.gallery)
         takeFocus()
     }
+    fileprivate func hideSliderHint() { sliderHint.isHidden = true }
     @objc private func slid() {
         guard slider.tracking else {
             guard !trackingZoom, !suspended, committing == nil else { slider.doubleValue = GalleryPreferences.size; return }

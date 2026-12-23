@@ -2063,6 +2063,7 @@ Return  重新命名目前圖片
 "gallery.fit" = "完整顯示";
 "gallery.fill" = "填滿格子";
 "gallery.size" = "圖庫縮圖大小";
+"gallery.columns" = "每列 %d 張";
 "gallery.open" = "開啟單張照片";
 "gallery.focus" = "焦點在第 %d 項";
 "gallery.previewFailed" = "無法載入預覽。";

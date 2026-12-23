@@ -2070,6 +2070,7 @@ Drop a folder or image to open";
 "gallery.fit" = "Fit";
 "gallery.fill" = "Fill";
 "gallery.size" = "Gallery thumbnail size";
+"gallery.columns" = "%d per row";
 "gallery.open" = "Open Single Photo";
 "gallery.focus" = "Focus on item %d";
 "gallery.previewFailed" = "Couldn’t load the preview.";

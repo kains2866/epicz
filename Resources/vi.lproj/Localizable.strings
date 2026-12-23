@@ -2058,6 +2058,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "gallery.fit" = "Vừa khung";
 "gallery.fill" = "Lấp đầy";
 "gallery.size" = "Cỡ hình thu nhỏ trong thư viện";
+"gallery.columns" = "%d ảnh mỗi hàng";
 "gallery.open" = "Mở một ảnh";
 "gallery.focus" = "Tiêu điểm ở mục %d";
 "gallery.previewFailed" = "Không thể tải bản xem trước.";

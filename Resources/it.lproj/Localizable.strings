@@ -2058,6 +2058,7 @@ Trascina una cartella o un'immagine per aprire";
 "gallery.fit" = "Adatta";
 "gallery.fill" = "Riempi";
 "gallery.size" = "Dimensione miniature galleria";
+"gallery.columns" = "%d per riga";
 "gallery.open" = "Apri foto singola";
 "gallery.focus" = "Focus sull’elemento %d";
 "gallery.previewFailed" = "Impossibile caricare l’anteprima.";
