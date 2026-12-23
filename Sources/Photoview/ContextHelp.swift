@@ -228,6 +228,119 @@ enum ContextHelp {
     }
 }
 
+/// Keep keyboard focus in the viewer. NSMenu.popUp runs a tracking loop that
+/// consumes the very shortcuts listed in the hint.
+final class ContextHelpPanel: NSPanel {
+    private var monitor: Any?
+    private var actions: [Selector] = []
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    static func present(_ context: ContextHelp, at host: NSView, hover: Bool = false) -> ContextHelpPanel? {
+        guard let window = host.window else { return nil }
+        if let current = window.childWindows?.compactMap({ $0 as? ContextHelpPanel }).first {
+            if hover { return nil }
+            current.close()
+        }
+        let panel = ContextHelpPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.appearance = window.appearance
+        let background = NSVisualEffectView()
+        background.material = .popover
+        background.state = .inactive
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 12
+        background.layer?.masksToBounds = true
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 16, bottom: 10, right: 16)
+        let lines = context.lines
+        if !lines.isEmpty {
+            let hints = HelpLayoutManager.menuView(lines)
+            (hints as? NSTextView)?.textContainerInset.width = 0
+            stack.addArrangedSubview(hints)
+            hints.widthAnchor.constraint(equalToConstant: hints.frame.width).isActive = true
+            hints.heightAnchor.constraint(equalToConstant: hints.frame.height).isActive = true
+        }
+        if !hover {
+            func link(_ title: String, _ action: Selector) {
+                let button = NSButton(title: title, target: panel, action: #selector(openLink(_:)))
+                button.tag = panel.actions.count
+                panel.actions.append(action)
+                button.isBordered = false
+                button.alignment = .left
+                button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.linkColor])
+                button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+                stack.addArrangedSubview(button)
+            }
+            #if !FLIPIC_PRO
+                if !(window.windowController is ProjectDesk) {
+                    link(Shortcuts.tooltip(ShortcutAction.workbench.title, .workbench), #selector(AppDelegate.showProjectDesk(_:)))
+                }
+            #endif
+            link(ContextHelp.guide, #selector(AppDelegate.showGuide(_:)))
+            link(L10n.t("menu.shortcuts", "快捷键说明"), #selector(AppDelegate.showShortcuts(_:)))
+        }
+        let size = stack.fittingSize
+        background.frame.size = size
+        stack.frame = background.bounds
+        background.addSubview(stack)
+        panel.contentView = background
+        let rect = window.convertToScreen(host.convert(host.bounds, to: nil))
+        let top = host is NSButton ? rect.minY - 4 : rect.maxY - 40
+        var position = NSRect(x: rect.maxX - size.width, y: top - size.height, width: size.width, height: size.height)
+        if let screen = window.screen?.visibleFrame {
+            position.origin.x = max(screen.minX, min(position.minX, screen.maxX - size.width))
+            position.origin.y = max(screen.minY, min(position.minY, screen.maxY - size.height))
+        }
+        panel.setFrame(position, display: true)
+        window.addChildWindow(panel, ordered: .above)
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification, NSWindow.willStartLiveResizeNotification] {
+            NotificationCenter.default.addObserver(panel, selector: #selector(dismiss), name: name, object: window)
+        }
+        panel.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak panel, weak host] event in
+            guard let panel, event.window !== panel else { return event }
+            if event.type == .keyDown {
+                guard let parent = panel.parent, (event.window ?? NSApp.keyWindow) === parent else { return event }
+                return dismissForKey(event, in: parent) ? nil : event
+            }
+            panel.close()
+            if !hover, event.type == .leftMouseDown, let button = host as? NSButton, event.window === button.window,
+               button.bounds.contains(button.convert(event.locationInWindow, from: nil)) { return nil }
+            return event
+        }
+        return panel
+    }
+
+    // Comparison and video monitors may receive the event before this panel's monitor.
+    static func dismissForKey(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let panel = window.childWindows?.first(where: { $0 is ContextHelpPanel }) else { return false }
+        panel.close()
+        return event.keyCode == 53 && event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty
+    }
+
+    @objc private func openLink(_ sender: NSButton) {
+        let action = actions[sender.tag]
+        close()
+        NSApp.sendAction(action, to: NSApp.delegate, from: sender)
+    }
+
+    @objc private func dismiss() { close() }
+
+    override func close() {
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        if let parent { NotificationCenter.default.removeObserver(self, name: nil, object: parent) }
+        parent?.removeChildWindow(self)
+        super.close()
+    }
+}
+
 extension AppDelegate {
     @MainActor @objc func showGuide(_ sender: Any?) { SettingsWindowController.shared.show(.guide) }
 
@@ -245,27 +358,6 @@ extension AppDelegate {
         #if !FLIPIC_PRO
             if window.windowController is ProjectDesk { context = .desk }
         #endif
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let lines = context.lines
-        if !lines.isEmpty {
-            menu.addItem(withTitle: ContextHelp.title, action: nil, keyEquivalent: "").view = HelpLayoutManager.menuView(lines)
-            menu.addItem(.separator())
-        }
-        #if !FLIPIC_PRO
-            if !(window.windowController is ProjectDesk) {
-                menu.addItem(
-                    withTitle: Shortcuts.tooltip(ShortcutAction.workbench.title, .workbench),
-                    action: #selector(showProjectDesk(_:)), keyEquivalent: ""
-                ).target = self
-            }
-        #endif
-        menu.addItem(withTitle: ContextHelp.guide, action: #selector(showGuide(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L10n.t("menu.shortcuts", "快捷键说明"), action: #selector(showShortcuts(_:)), keyEquivalent: "")
-            .target = self
-        let origin = NSPoint(
-            x: host.bounds.width - menu.size.width,
-            y: button == nil ? host.bounds.midY : (host.isFlipped ? host.bounds.maxY + 4 : -4))
-        menu.popUp(positioning: nil, at: origin, in: host)
+        _ = ContextHelpPanel.present(context, at: host)
     }
 }

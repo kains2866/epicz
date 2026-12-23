@@ -48,13 +48,13 @@ final class ToolbarButton: NSButton {
     var hoverTip: (() -> String)?
     var hoverHelp: (() -> ContextHelp)?
     private var pendingHelp: Task<Void, Never>?
-    private var helpPopover: NSPopover?
+    private weak var helpPanel: ContextHelpPanel?
 
     private func hideHelp() {
         pendingHelp?.cancel()
         pendingHelp = nil
-        helpPopover?.close()
-        helpPopover = nil
+        helpPanel?.close()
+        helpPanel = nil
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -70,16 +70,9 @@ final class ToolbarButton: NSButton {
                 try? await Task.sleep(nanoseconds: 550_000_000)
                 guard !Task.isCancelled, let self, let window = self.window, window.isKeyWindow,
                       !self.isHiddenOrHasHiddenAncestor, self.visibleRect.contains(self.convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
-                let lines = hoverHelp().lines
-                guard !lines.isEmpty else { return }
-                let controller = NSViewController()
-                controller.view = HelpLayoutManager.menuView(lines)
-                let popover = NSPopover()
-                popover.animates = false
-                popover.behavior = .transient
-                popover.contentViewController = controller
-                self.helpPopover = popover
-                popover.show(relativeTo: self.bounds, of: self, preferredEdge: .minY)
+                let context = hoverHelp()
+                guard !context.lines.isEmpty else { return }
+                self.helpPanel = ContextHelpPanel.present(context, at: self, hover: true)
             }
         }
         Theme.paint(self, background: Theme.overlay(0.09))

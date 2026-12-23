@@ -272,8 +272,43 @@ enum ViewerLUTKeyboardSelfTest {
         }
     }
 
+    private static func verifyHelp(window: NSWindow, canvas: ZoomableImageView) throws {
+        let original = canvas.onToggleInfo, escape = canvas.onEscape
+        var calls = 0, escapes = 0
+        canvas.onToggleInfo = { calls += 1 }
+        canvas.onEscape = { escapes += 1 }
+        defer { canvas.onToggleInfo = original; canvas.onEscape = escape }
+        let info = try unwrap(Shortcuts.combo(for: .info), "missing info shortcut")
+        let host = try unwrap(window.contentView, "missing help host")
+        try SystemPhotoLibraryHostSelfTest.withKeyWindow(window) {
+            try expect(window.makeFirstResponder(canvas), "cannot focus viewer")
+            for hover in [false, true] {
+                let panel = try unwrap(ContextHelpPanel.present(.current(window.contentViewController), at: host, hover: hover), "missing help panel")
+                defer { if panel.parent != nil { panel.close() } }
+                try expect(!panel.canBecomeKey && window.firstResponder === canvas, "help took keyboard focus")
+                let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: info.modifiers,
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "i", charactersIgnoringModifiers: "i",
+                    isARepeat: false, keyCode: info.keyCode), "missing info event")
+                NSApp.sendEvent(event)
+                try expect(panel.parent == nil && calls == 1, "help intercepted or duplicated the info shortcut")
+                calls = 0
+            }
+            let delegate = try unwrap(NSApp.delegate as? AppDelegate, "missing app delegate")
+            delegate.showContextHelp(nil)
+            let panel = try unwrap(window.childWindows?.first { $0 is ContextHelpPanel }, "help action did not show a panel")
+            let event = try unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false, keyCode: 53), "missing Escape event")
+            NSApp.sendEvent(event)
+            try expect(panel.parent == nil && escapes == 0, "Escape leaked through help")
+            NSApp.sendEvent(event)
+            try expect(escapes == 1, "help kept intercepting Escape after dismissal")
+        }
+    }
+
     private static func verify(window: NSWindow, canvas: ZoomableImageView, strip: FilmstripView,
                                toggleGrid: () -> Void, grid: () -> CompareView?, showPreview: (Double) async throws -> Void) async throws {
+        try verifyHelp(window: window, canvas: canvas)
         let tab = KeyCombo(keyCode: 48, chars: "\t")
         let backTab = KeyCombo(keyCode: 48, mods: .shift, chars: "\t")
         let customPane = KeyCombo(keyCode: 41, chars: ";")
