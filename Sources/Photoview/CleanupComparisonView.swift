@@ -42,8 +42,25 @@ final class CleanupComparisonView: NSView {
     private var installing = false
     private let panels = [Panel(), Panel()]
     private let strip = CleanupComparisonStrip()
-    private let modes = NSSegmentedControl(labels: ["A", "A | B", "B"], trackingMode: .selectOne, target: nil, action: nil)
-    private let zoom = NSSegmentedControl(labels: ["−", "⊡", "+"], trackingMode: .momentary, target: nil, action: nil)
+    private enum Mode: Int { case parallel, split, alternate }
+    private var preferredMode = Mode.split
+    private var aligned = false
+    private var checkingAlignment: Task<Void, Never>?
+    private let shared = EpiczBeforeAfterView(frame: .zero, showsOpacityBar: false)
+    private let splitTitle = L10n.t("beforeAfter.split", "对比分割线")
+    private lazy var modes = GalleryModeSwitch(target: self, action: #selector(changeComparisonMode(_:)), options: [
+        ("rectangle.split.2x1", L10n.t("wb.compareTip", "两张照片并排，同步缩放")),
+        ("rectangle.lefthalf.filled", splitTitle),
+        ("arrow.left.arrow.right", cleanupToolTip(L10n.t("cleanup.compare.alternate", "闪切"), shortcut: "␣"))
+    ])
+    private let zoom = NSStackView()
+    private let slider = GallerySlider()
+    private let zoomLabel = NSTextField(labelWithString: "100%")
+    private var showingOverlay: Bool { !shared.isHidden }
+    private var currentMode: Mode {
+        guard showsPair, panels.allSatisfy({ $0.image.currentImage != nil && $0.retry.isHidden }) else { return .parallel }
+        return preferredMode == .split && !aligned ? .parallel : preferredMode
+    }
     private let overlay = CALayer()
     private let outline = CALayer()
     private let names = [L10n.t("cleanup.compare.reference", "参考图"), L10n.t("cleanup.compare.candidate", "对比图")]
@@ -57,20 +74,15 @@ final class CleanupComparisonView: NSView {
             guard let self, self.items.indices.contains(index) else { return nil }
             return self.contextMenu?(self.items[index].id)
         }
-        modes.target = self
-        modes.action = #selector(changeComparisonMode)
-        zoom.target = self
-        zoom.action = #selector(changeZoom)
-        let compare = L10n.t("wb.compareTip", "两张照片并排，同步缩放")
-        let modeNames = [names[0], compare, names[1]]
-        let zoomNames = [L10n.t("menu.zoomOut", "缩小"), L10n.t("menu.fit", "适应窗口"), L10n.t("menu.zoomIn", "放大")]
-        modes.setAccessibilityLabel(compare)
-        for index in 0..<3 {
-            modes.setToolTip(modeNames[index], forSegment: index)
-            zoom.setToolTip(zoomNames[index], forSegment: index)
-            zoom.setImage(NSImage(systemSymbolName: ["minus", "arrow.down.right.and.arrow.up.left", "plus"][index],
-                                  accessibilityDescription: zoomNames[index]), forSegment: index)
-            zoom.setLabel("", forSegment: index)
+        configureZoom()
+        shared.isHidden = true
+        shared.appearance = NSAppearance(named: .darkAqua)
+        shared.onActivateSide = { [weak self] side in self?.activate(side) }
+        shared.menuForSide = { [weak self] side in self?.panels[side].makeMenu?() }
+        shared.onViewportChange = { [weak self] in
+            guard let self, !self.installing, self.showingOverlay else { return }
+            self.viewport = self.shared.viewState
+            self.syncZoom()
         }
         addSubview(strip.view)
         addSubview(modes)
@@ -98,17 +110,20 @@ final class CleanupComparisonView: NSView {
                 return self.contextMenu?(id)
             }
             panel.image.dragsWindowWhenFit = false
+            panel.image.viewStateUsesEffectiveFitScale = true
             panel.image.setAccessibilityElement(true)
             panel.image.setAccessibilityRole(.image)
             panel.image.onMouseDown = { [weak self] in self?.activate(side) }
             panel.image.onViewChange = { [weak self] state, animated in
-                guard let self, !self.installing, !self.panels[side].isHidden,
+                guard let self, !self.installing, !self.showingOverlay, !self.panels[side].isHidden,
                       self.panels[side].image.currentImage != nil else { return }
                 self.viewport = state
+                self.syncZoom()
                 self.panels[1 - side].image.applyViewState(state, animated: animated)
             }
         }
         panels[0].image.onImageFrameChange = { [weak self] in self?.positionOutline() }
+        addSubview(shared)
         clear()
     }
 
@@ -134,7 +149,6 @@ final class CleanupComparisonView: NSView {
         }
         selectionAnchor = selected.contains(orderedItems[0].id) ? 0 : candidate
         let candidateTip = cleanupToolTip(names[1], shortcut: items.count > 2 ? "↑ / ↓" : nil)
-        modes.setToolTip(candidateTip, forSegment: 2)
         if items.count > 2 {
             strip.view.toolTip = candidateTip
             strip.show(orderedItems, image: image)
@@ -151,14 +165,18 @@ final class CleanupComparisonView: NSView {
     }
 
     func invalidatePreviews() {
+        resetAlignment()
         previews.clear()
         for panel in panels {
             panel.task?.cancel()
             panel.retry.isHidden = true
+            panel.needsLayout = true
         }
     }
 
     private func resetPanels() {
+        resetAlignment()
+        shared.splitPosition = 0.5
         loader = nil
         items.removeAll()
         actions.removeAll()
@@ -241,6 +259,11 @@ final class CleanupComparisonView: NSView {
 
     func togglePreview() {
         guard items.count > 1 else { return }
+        if currentMode == .alternate {
+            activate(1 - active)
+            onPresentationChange?()
+            return
+        }
         display(preview == nil ? active : nil)
     }
 
@@ -270,7 +293,10 @@ final class CleanupComparisonView: NSView {
         guard items.indices.contains(index) else { return }
         let side = index == 0 ? 0 : 1
         let changed = side == 1 && candidate != index
-        if changed { candidate = index }
+        if changed {
+            candidate = index
+            shared.splitPosition = 0.5
+        }
         if preview != nil && preview != side {
             display(side)
         } else {
@@ -299,8 +325,10 @@ final class CleanupComparisonView: NSView {
         active = side
         for index in panels.indices { panels[index].pane.isActive = index == side }
         strip.update(selected: selected, candidate: candidate, active: side)
+        if showingOverlay && preferredMode == .alternate { shared.visibleSide = active }
+        updateActiveLabel()
         if focus && !panels[side].isHiddenOrHasHiddenAncestor && window?.attachedSheet == nil {
-            window?.makeFirstResponder(panels[side].image)
+            window?.makeFirstResponder(showingOverlay ? shared.image(for: side) : panels[side].image)
         }
     }
 
@@ -310,7 +338,11 @@ final class CleanupComparisonView: NSView {
         focusObservation = window?.observe(\.firstResponder) { [weak self] window, _ in
             MainActor.assumeIsolated {
                 guard let self, let view = window.firstResponder as? NSView,
-                      let side = self.panels.firstIndex(where: { !$0.isHiddenOrHasHiddenAncestor && view.isDescendant(of: $0) }),
+                      let side = self.panels.indices.first(where: { i in
+                          let panel = self.panels[i]
+                          return (!panel.isHiddenOrHasHiddenAncestor && view.isDescendant(of: panel)) ||
+                              (self.showingOverlay && view === self.shared.image(for: i))
+                      }),
                       side != self.active else { return }
                 self.activate(side, focus: false)
             }
@@ -320,17 +352,66 @@ final class CleanupComparisonView: NSView {
     func focusActiveImage() {
         guard let window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
               activeID != nil, !panels[active].isHiddenOrHasHiddenAncestor else { return }
-        window.makeFirstResponder(panels[active].image)
+        window.makeFirstResponder(showingOverlay ? shared.image(for: active) : panels[active].image)
     }
 
-    @objc private func changeComparisonMode() {
-        display(modes.selectedSegment == 1 ? nil : modes.selectedSegment / 2)
+    @objc private func changeComparisonMode(_ sender: NSButton) {
+        guard let mode = Mode(rawValue: sender.tag), mode != .split || aligned else { return }
+        preferredMode = mode
+        if preview != nil { display(nil) }
+        else { updatePresentation(animated: true); focusActiveImage(); onPresentationChange?() }
     }
 
-    @objc private func changeZoom() {
+    private func configureZoom() {
+        zoom.spacing = 3
+        zoom.alignment = .centerY
+        func button(_ tag: Int, _ symbol: String, _ title: String) {
+            let (box, button) = ToolbarButton.iconButton(target: self, symbol: symbol, tip: title,
+                action: #selector(changeZoom(_:)), size: .init(width: 28, height: 28), cornerRadius: 7, symbolSize: 14)
+            button.tag = tag
+            button.setAccessibilityLabel(title)
+            zoom.addArrangedSubview(box)
+        }
+        button(0, "minus.magnifyingglass", ShortcutAction.zoomOut.title)
+        slider.configureTrack()
+        slider.minValue = 0
+        slider.maxValue = 3
+        slider.target = self
+        slider.action = #selector(slide)
+        slider.setAccessibilityLabel(L10n.t("menu.windowZoom", "缩放"))
+        slider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        zoom.addArrangedSubview(slider)
+        zoomLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        zoomLabel.textColor = .secondaryLabelColor
+        zoomLabel.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        zoomLabel.alignment = .center
+        zoom.addArrangedSubview(zoomLabel)
+        button(2, "plus.magnifyingglass", ShortcutAction.zoomIn.title)
+        button(1, "arrow.down.right.and.arrow.up.left", L10n.t("menu.fit", "适应窗口"))
+    }
+
+    private func syncZoom() {
+        let value = viewport.flatMap { $0.fit ? nil : $0.zoom } ?? 1
+        slider.doubleValue = log2(max(1, value))
+        zoomLabel.stringValue = "\(Int((value * 100).rounded()))%"
+        slider.setAccessibilityValueDescription(zoomLabel.stringValue)
+    }
+
+    private var zoomTarget: ZoomableImageView {
+        if showingOverlay { return shared.image(for: active) }
         let side = panels[active].image.currentImage == nil ? 1 - active : active
-        let image = panels[side].image
-        switch zoom.selectedSegment {
+        return panels[side].image
+    }
+
+    @objc private func slide() {
+        if slider.doubleValue == 0 { zoomTarget.fit() }
+        else { zoomTarget.zoom(toFitMultiple: exp2(slider.doubleValue)) }
+    }
+
+    @objc private func changeZoom(_ sender: NSButton) {
+        let image = zoomTarget
+        switch sender.tag {
         case 0: image.zoomOut()
         case 1: image.fit()
         case 2: image.zoomIn()
@@ -338,9 +419,89 @@ final class CleanupComparisonView: NSView {
         }
     }
 
+    private func resetAlignment() {
+        checkingAlignment?.cancel()
+        checkingAlignment = nil
+        aligned = false
+        hideSharedView()
+    }
+
+    private func hideSharedView() {
+        guard showingOverlay else { return }
+        shared.isHidden = true
+        for side in panels.indices {
+            shared.image(for: side).onSingleClick = nil
+            shared.image(for: side).set(image: nil, resetToFit: true, isNew: false)
+            panels[side].pane.isHidden = false
+        }
+        needsLayout = true
+    }
+
+    private func checkAlignment() {
+        checkingAlignment?.cancel()
+        aligned = false
+        updatePresentation()
+        guard items.count > 1, crop == nil, let a = panels[0].image.currentImage, let b = panels[1].image.currentImage,
+              panels.allSatisfy({ !$0.image.isShowingDraft && $0.retry.isHidden }) else { return }
+        checkingAlignment = Task { [weak self] in
+            let result = await Self.matches(a, b)
+            guard !Task.isCancelled, let self, self.panels[0].image.currentImage === a,
+                  self.panels[1].image.currentImage === b else { return }
+            self.aligned = result
+            self.updatePresentation()
+        }
+    }
+
+    private nonisolated static func matches(_ a: CGImage, _ b: CGImage) async -> Bool {
+        !Task.isCancelled && CleanupVisualVerification.canOverlay(a, b)
+    }
+
+    private func updateActiveLabel() {
+        for (i, panel) in panels.enumerated() {
+            let color: NSColor = showingOverlay && active == i ? .controlAccentColor : .labelColor
+            panel.filename.textColor = color
+            panel.check.contentTintColor = color
+        }
+    }
+
+    private func updatePresentation(animated: Bool = false) {
+        let mode = currentMode
+        let ready = panels.allSatisfy { $0.image.currentImage != nil && $0.retry.isHidden }
+        modes.setEnabled(aligned, at: 1, tip: aligned ? splitTitle : L10n.t("cleanup.compare.unaligned", "无法确认两张照片对齐，请使用并排或闪切"))
+        modes.setEnabled(ready, at: 2, tip: cleanupToolTip(L10n.t("cleanup.compare.alternate", "闪切"), shortcut: "␣"))
+        modes.select(index: preview == nil ? mode.rawValue : -1, animated: animated)
+        let focused = window?.firstResponder as? ZoomableImageView
+        let restore = focused.map { $0.isDescendant(of: self) } ?? false
+        if mode != .parallel, let a = panels[0].image.currentImage, let b = panels[1].image.currentImage {
+            shared.visibleSide = mode == .alternate ? active : nil
+            shared.isHidden = false
+            for side in panels.indices {
+                panels[side].pane.isHidden = true
+                shared.image(for: side).onSingleClick = { [weak self] in
+                    guard let self, self.currentMode == .alternate, self.active == side else { return }
+                    self.togglePreview()
+                }
+                shared.image(for: side).setAccessibilityLabel(panels[side].image.accessibilityLabel())
+            }
+            if shared.beforeView.currentImage !== a || shared.afterView.currentImage !== b {
+                installing = true
+                // Match the viewer's fit-scale cap even when one rendition is a small export.
+                let larger = a.width >= b.width ? a : b
+                let commonSize = a.width * b.height == b.width * a.height
+                    ? CGSize(width: larger.width, height: larger.height) : nil
+                shared.setImages(before: a, after: b, beforeLogicalSize: commonSize, afterLogicalSize: commonSize)
+                if let viewport { shared.applyViewState(viewport) }
+                installing = false
+            }
+        } else { hideSharedView() }
+        updateActiveLabel()
+        syncZoom()
+        needsLayout = true
+        if restore { focusActiveImage() }
+    }
+
     private func display(_ side: Int?, focus: Bool = true) {
         preview = side
-        modes.selectedSegment = side.map { $0 * 2 } ?? 1
         modes.isHidden = items.count < 2
         strip.view.isHidden = items.count < 3
         zoom.isHidden = false
@@ -349,6 +510,7 @@ final class CleanupComparisonView: NSView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         for index in panels.indices { refreshPanel(side: index) }
+        updatePresentation()
         if focus { onPresentationChange?() }
     }
 
@@ -369,7 +531,7 @@ final class CleanupComparisonView: NSView {
         let title = "\(L10n.t("cleanup.compare.select", "选择照片")) \(side == 0 ? "A" : "B") · \(item.title)"
         panel.check.isHidden = items.count <= 2
         panel.filename.isHidden = !panel.check.isHidden
-        panel.filename.stringValue = item.title
+        panel.filename.stringValue = items.count > 1 ? "\(side == 0 ? "A" : "B")   \(item.title)" : item.title
         panel.filename.toolTip = item.title
         panel.check.title = title
         panel.check.state = selected.contains(item.id) ? .on : .off
@@ -405,6 +567,7 @@ final class CleanupComparisonView: NSView {
                          draft: preview && !fullSize, initialViewState: viewport)
         installing = false
         positionOutline()
+        checkAlignment()
     }
 
     @objc private func retryDetail(_ sender: NSButton) {
@@ -412,6 +575,7 @@ final class CleanupComparisonView: NSView {
         guard panels.indices.contains(side), !sender.isHiddenOrHasHiddenAncestor, let id = photoID(side: side),
               panels[side].loadedKey == previewKey?(id), panels[side].task == nil else { return }
         sender.isHidden = true
+        panels[side].needsLayout = true
         load(side: side, retry: true)
     }
 
@@ -420,7 +584,9 @@ final class CleanupComparisonView: NSView {
         let panel = panels[side]
         let key = previewKey?(id)
         if !retry {
+            resetAlignment()
             panel.reset()
+            updatePresentation()
             configure(side: side)
             updateCrop()
             panel.loadedID = id
@@ -459,7 +625,12 @@ final class CleanupComparisonView: NSView {
             guard current(), let self else { return }
             let hadPreview = self.panels[side].image.currentImage != nil
             guard let result else {
-                if hadPreview { self.panels[side].retry.isHidden = false }
+                if hadPreview {
+                    self.panels[side].retry.isHidden = false
+                    self.panels[side].needsLayout = true
+                    self.resetAlignment()
+                    self.updatePresentation()
+                }
                 else { self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用") }
                 return
             }
@@ -498,17 +669,21 @@ final class CleanupComparisonView: NSView {
         guard !items.isEmpty else { return }
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         let width = bounds.width
-        let separateStrip = width < 496 && items.count > 2
+        let separateStrip = width < 540 && items.count > 2
         let top: CGFloat = items.count < 3 ? 36 : separateStrip ? 92 : 60
         func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
             view.frame = CGRect(x: rtl ? width - x - w : x, y: y, width: max(0, w), height: max(0, h))
         }
         let y: CGFloat = items.count < 3 || separateStrip ? 2 : 14
-        place(modes, 4, y, 128, 28)
-        place(zoom, width - 124, y, 120, 28)
+        let zoomWidth = min(290, max(194, width * 0.36))
+        let switchWidth = modes.intrinsicContentSize.width
+        let centerModes = items.count == 2 && width >= zoomWidth * 2 + switchWidth + 16
+        place(modes, centerModes ? floor((width - switchWidth) / 2) : 0, y, switchWidth, 30)
+        place(zoom, width - zoomWidth, y, zoomWidth, 30)
         if items.count > 2 {
             let oldWidth = strip.view.bounds.width
-            place(strip.view, separateStrip ? 0 : 140, separateStrip ? 32 : 0, width - (separateStrip ? 0 : 272), 56)
+            place(strip.view, separateStrip ? 0 : switchWidth + 8, separateStrip ? 32 : 0,
+                  width - (separateStrip ? 0 : switchWidth + zoomWidth + 16), 56)
             if oldWidth != strip.view.bounds.width { strip.view.scrollTo(index: candidate) }
         }
         let half = floor((width - 8) / 2)
@@ -527,6 +702,11 @@ final class CleanupComparisonView: NSView {
             place(panel, preview == nil && index == 1 ? half + 8 : 0, top, preview == nil ? half : width, bounds.height - top)
             panel.layoutSubtreeIfNeeded()
             if let viewport { panel.image.applyViewState(viewport) }
+        }
+        if showingOverlay {
+            let height = panels.map { $0.pane.frame.height }.min() ?? 0
+            shared.frame = CGRect(x: 0, y: top, width: width, height: height)
+            shared.layoutSubtreeIfNeeded()
         }
     }
 
@@ -565,12 +745,12 @@ final class CleanupComparisonView: NSView {
             status.textColor = .white
             status.lineBreakMode = .byTruncatingTail
             retry.bezelStyle = .regularSquare
-            retry.appearance = NSAppearance(named: .darkAqua)
             retry.controlSize = .small
             retry.cell?.wraps = true
             retry.toolTip = retry.title
             retry.setAccessibilityLabel(retry.title)
             detail.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            detail.textColor = .secondaryLabelColor
             detail.maximumNumberOfLines = 2
             detail.lineBreakMode = .byTruncatingTail
             addSubview(pane)
@@ -601,7 +781,6 @@ final class CleanupComparisonView: NSView {
                 button.imagePosition = .imageLeading
                 button.isBordered = false
                 button.imageHugsTitle = true
-                if key == "keep" { button.fill = .controlAccentColor }
                 addSubview(button)
                 buttons.append((key, button))
             }
@@ -652,12 +831,13 @@ final class CleanupComparisonView: NSView {
             super.layout()
             let width = max(0, bounds.width - 8)
             let slots = buttons.filter { actionSlots.contains($0.key) }
-            let footer = 28 + detailHeight + (slots.isEmpty ? 0 : 34)
+            let retrySpace: CGFloat = retry.isHidden ? 0 : 48
+            let footer = 28 + detailHeight + (slots.isEmpty ? 0 : 34) + retrySpace
             pane.frame = CGRect(x: 0, y: 0, width: max(64, bounds.width), height: max(0, bounds.height - footer))
             status.frame = CGRect(x: 4, y: pane.frame.midY - 10, width: width, height: 20)
             let retryWidth = min(width, ceil(retry.intrinsicContentSize.width) + 12)
             let retryHeight: CGFloat = retryWidth < retry.intrinsicContentSize.width ? 44 : 28
-            retry.frame = CGRect(x: floor((bounds.width - retryWidth) / 2), y: max(0, pane.frame.maxY - retryHeight - 8),
+            retry.frame = CGRect(x: floor((bounds.width - retryWidth) / 2), y: pane.frame.maxY + (retrySpace - retryHeight) / 2,
                                  width: retryWidth, height: retryHeight)
             let rtl = userInterfaceLayoutDirection == .rightToLeft
             check.controlSize = width < 360 ? .small : .regular
@@ -665,7 +845,7 @@ final class CleanupComparisonView: NSView {
             let title = check.isHidden ? filename.intrinsicContentSize.width : check.intrinsicContentSize.width
             let reserved = min(floor(width * 0.45), max(CleanupComparisonBadges.maximumIconWidth + 6, width - ceil(title)))
             let badgeWidth = badges.width(fitting: reserved - 6)
-            let y = pane.frame.maxY
+            let y = pane.frame.maxY + retrySpace
             badges.frame = CGRect(x: rtl ? 4 : width + 4 - badgeWidth, y: y + 6, width: badgeWidth, height: 18)
             check.frame = CGRect(x: rtl ? 4 + reserved : 4, y: y + 3, width: max(0, width - reserved), height: 22)
             filename.frame = CGRect(x: check.frame.minX, y: y + 6, width: check.frame.width, height: 18)
@@ -710,7 +890,11 @@ final class CleanupComparisonView: NSView {
                 compact = true
                 widths = sizes()
             }
-            var x = floor((bounds.width - widths.reduce(0, +) - gap * CGFloat(slots.count - 1)) / 2)
+            let remaining = bounds.width - widths.reduce(0, +) - gap * CGFloat(slots.count - 1)
+            var x = floor(remaining / 2)
+            if maxKeepCount == 1, slots.count == 1, slots.first?.key == "keep", superview?.bounds.width != bounds.width {
+                x = check.tag == 0 ? remaining - 4 : 4
+            }
             for (index, entry) in slots.enumerated() {
                 let w = widths[index]
                 let h = ceil(entry.button.intrinsicContentSize.height)

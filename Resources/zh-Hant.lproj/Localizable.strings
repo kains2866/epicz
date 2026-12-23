@@ -740,6 +740,8 @@ Return  重新命名目前圖片
 "cleanup.compare.unavailable" = "影像無法使用";
 "cleanup.compare.detailRetry" = "僅預覽，高畫質載入失敗 · 重試";
 "cleanup.compare.crop" = "參考圖上的裁切區域";
+"cleanup.compare.alternate" = "閃切";
+"cleanup.compare.unaligned" = "無法確認兩張照片對齊，請使用並排或閃切";
 "menu.copyImage" = "拷貝圖片";
 "menu.copySelectedImages" = "拷貝所選圖片（共 %d 張）";
 "menu.pin" = "視窗置頂";

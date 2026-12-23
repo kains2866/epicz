@@ -129,6 +129,23 @@ final class EpiczBeforeAfterView: NSView {
     var onNavigate: ((Int) -> Void)?
     var onFirst: (() -> Void)?
     var onLast: (() -> Void)?
+    var onActivateSide: ((Int) -> Void)?
+    var menuForSide: ((Int) -> NSMenu?)?
+    /// Cleanup switches between two full frames without changing the drag position.
+    var visibleSide: Int? {
+        didSet {
+            divider.isHidden = visibleSide != nil
+            afterViewport.isHidden = visibleSide == 0 || editedOpacity == 0
+            updateReveal()
+        }
+    }
+
+    func image(for side: Int) -> ZoomableImageView { side == 0 ? beforeView : afterView }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let x = convert(event.locationInWindow, from: nil).x
+        return menuForSide?(visibleSide ?? (x < splitX ? 0 : 1)) ?? super.menu(for: event)
+    }
 
     private(set) var viewState = EpiczBeforeAfterView.fitted
     var splitPosition: CGFloat {
@@ -150,7 +167,11 @@ final class EpiczBeforeAfterView: NSView {
         }
     }
 
-    override init(frame: NSRect = .zero) {
+    override convenience init(frame: NSRect = .zero) {
+        self.init(frame: frame, showsOpacityBar: true)
+    }
+
+    init(frame: NSRect, showsOpacityBar: Bool) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
@@ -160,7 +181,9 @@ final class EpiczBeforeAfterView: NSView {
         afterViewport.addSubview(afterView)
         addSubview(afterViewport)
         addSubview(divider)
-        installOpacityBar()
+        if showsOpacityBar { installOpacityBar() }
+        divider.handleOnHoverOnly = !showsOpacityBar
+        if !showsOpacityBar { beforeView.onImageFrameChange = { [weak self] in self?.updateReveal() } }
 
         connect(beforeView)
         connect(afterView)
@@ -243,8 +266,11 @@ final class EpiczBeforeAfterView: NSView {
     private func connect(_ source: ZoomableImageView) {
         source.dragsWindowWhenFit = false
         source.viewStateUsesEffectiveFitScale = true
-        source.onMouseDown = { [weak source] in
-            if let source { source.window?.makeFirstResponder(source) }
+        source.onMouseDown = { [weak self, weak source] in
+            if let source {
+                self?.onActivateSide?(source === self?.beforeView ? 0 : 1)
+                source.window?.makeFirstResponder(source)
+            }
         }
         source.onViewChange = { [weak self] state, animated in
             guard let self, !self.isUpdatingViewport else { return }
@@ -260,12 +286,22 @@ final class EpiczBeforeAfterView: NSView {
         }
     }
 
+    private var comparisonRect: CGRect {
+        guard divider.handleOnHoverOnly, beforeView.currentImage != nil else { return bounds }
+        let visible = convert(beforeView.imageFrame, from: beforeView).intersection(bounds)
+        return visible.isEmpty ? bounds : visible
+    }
+
+    private var splitX: CGFloat { comparisonRect.minX + comparisonRect.width * splitPosition }
+
     private func updateReveal() {
-        let splitX = bounds.width * splitPosition
-        afterViewport.reveal(from: splitX)
+        let rect = comparisonRect
+        let splitX = rect.minX + rect.width * splitPosition
+        afterViewport.reveal(from: visibleSide == 1 ? 0 : splitX)
         let handleWidth = min(28, bounds.width)
         let handleLeft = min(max(splitX - handleWidth / 2, 0), bounds.width - handleWidth)
-        divider.frame = CGRect(x: bounds.minX + handleLeft, y: bounds.minY, width: handleWidth, height: bounds.height)
+        divider.travel = rect.width
+        divider.frame = CGRect(x: bounds.minX + handleLeft, y: rect.minY, width: handleWidth, height: rect.height)
         divider.lineX = splitX - handleLeft
     }
 
@@ -346,6 +382,9 @@ private final class EpiczBeforeAfterViewport: NSView {
 }
 
 private final class EpiczBeforeAfterDivider: NSView {
+    var handleOnHoverOnly = false
+    var travel: CGFloat = 0
+    private var hovering = false { didSet { needsDisplay = true } }
     var onMove: ((CGFloat) -> Void)?
     var position: CGFloat = 0.5 {
         didSet {
@@ -360,6 +399,7 @@ private final class EpiczBeforeAfterDivider: NSView {
     init() {
         super.init(frame: .zero)
         let title = L10n.t("beforeAfter.split", "对比分割线")
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         toolTip = title
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
@@ -375,13 +415,16 @@ private final class EpiczBeforeAfterDivider: NSView {
         addCursorRect(bounds, cursor: .resizeLeftRight)
     }
 
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
     override func mouseDown(with event: NSEvent) {
         dragStart = (event.locationInWindow.x, position)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let dragStart, let superview, superview.bounds.width > 0 else { return }
-        let offset = (event.locationInWindow.x - dragStart.x) / superview.bounds.width
+        guard let dragStart, travel > 0 else { return }
+        let offset = (event.locationInWindow.x - dragStart.x) / travel
         onMove?(dragStart.position + offset)
     }
 
@@ -407,6 +450,7 @@ private final class EpiczBeforeAfterDivider: NSView {
         NSColor.white.setFill()
         CGRect(x: lineX - 0.5, y: bounds.minY, width: 1, height: bounds.height).fill()
 
+        guard !handleOnHoverOnly || hovering else { return }
         let handle = CGRect(x: bounds.midX - 12, y: bounds.midY - 12, width: 24, height: 24)
         NSColor.black.withAlphaComponent(0.78).setFill()
         NSBezierPath(ovalIn: handle).fill()

@@ -40,6 +40,14 @@ public enum CleanupVisualVerification {
         }
     }
 
+    /// A wipe compares upright images as displayed. Never search for a rotation,
+    /// reflection or crop that the renderer would not actually apply.
+    public static func canOverlay(_ a: CGImage, _ b: CGImage) -> Bool {
+        guard let left = VisualRaster(a), let right = VisualRaster(b),
+              left.w == right.w, left.h == right.h, textured(left), textured(right) else { return false }
+        return check(left, View(image: right, orientation: 0), Model(x: 0, y: 0, scale: 1), true, false) != nil
+    }
+
     public static func verify(_ a: CGImage, _ b: CGImage) -> CleanupVisualEvidence? {
         guard let left = VisualRaster(a), let right = VisualRaster(b) else { return nil }
         guard textured(left), textured(right) else { return nil }

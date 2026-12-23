@@ -740,6 +740,8 @@ Return  表示中の画像を名称変更
 "cleanup.compare.unavailable" = "画像を表示できません";
 "cleanup.compare.detailRetry" = "プレビューのみ。高画質の読み込みに失敗 · 再試行";
 "cleanup.compare.crop" = "基準写真の切り抜き範囲";
+"cleanup.compare.alternate" = "写真を切り替え";
+"cleanup.compare.unaligned" = "位置の一致を確認できません。写真を並べるか、切り替えて比較してください。";
 "menu.copyImage" = "画像をコピー";
 "menu.copySelectedImages" = "選択した画像をコピー（全%d枚）";
 "menu.pin" = "ウインドウを常に手前に表示";

@@ -220,6 +220,21 @@ extension CleanupVisualTests {
 }
 
 extension CleanupVisualTests {
+    func testSplitRequiresMatchingFraming() throws {
+        let a = scene(19)
+        let aligned = CleanupVisualVerification.canOverlay
+        XCTAssertTrue(aligned(a, a))
+        XCTAssertTrue(aligned(a, variant(a, tint: true)))
+        XCTAssertTrue(aligned(a, variant(a, scale: 0.5)))
+        XCTAssertFalse(aligned(a, scene(20)))
+        XCTAssertFalse(aligned(a, variant(a, turns: 2)))
+        XCTAssertFalse(aligned(a, variant(a, mirror: true)))
+        XCTAssertFalse(aligned(a, try XCTUnwrap(a.cropping(to: CGRect(x: 40, y: 30, width: 400, height: 300)))))
+        XCTAssertFalse(aligned(a, try XCTUnwrap(a.cropping(to: CGRect(x: 0, y: 0, width: 320, height: 360)))))
+        let blank = draw { _ in }
+        XCTAssertFalse(aligned(blank, blank))
+    }
+
     func testFullFrameEvidence() throws {
         let image = scene(19)
         for mirror in [false, true] {

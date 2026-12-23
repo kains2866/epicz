@@ -752,6 +752,8 @@ Drop a folder or image to open";
 "cleanup.compare.unavailable" = "Image unavailable";
 "cleanup.compare.detailRetry" = "Preview only. Detail failed to load · Retry";
 "cleanup.compare.crop" = "Crop on reference";
+"cleanup.compare.alternate" = "Toggle between photos";
+"cleanup.compare.unaligned" = "Alignment could not be verified. Compare side by side or toggle between photos.";
 "menu.copyImage" = "Copy Image";
 "menu.copySelectedImages" = "Copy Selected Images (%d)";
 "menu.pin" = "Keep Window on Top";

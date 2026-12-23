@@ -740,6 +740,8 @@ Arrastra una carpeta o imagen para abrir";
 "cleanup.compare.unavailable" = "Imagen no disponible";
 "cleanup.compare.detailRetry" = "Solo vista previa. Falló la carga en alta resolución · Reintentar";
 "cleanup.compare.crop" = "Recorte en la referencia";
+"cleanup.compare.alternate" = "Alternar fotos";
+"cleanup.compare.unaligned" = "No se pudo verificar la alineación. Compara las fotos en paralelo o alterna entre ellas.";
 "menu.copyImage" = "Copiar imagen";
 "menu.copySelectedImages" = "Copiar imágenes seleccionadas (%d)";
 "menu.pin" = "Mantener ventana encima";

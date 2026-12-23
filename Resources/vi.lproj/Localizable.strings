@@ -740,6 +740,8 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.compare.unavailable" = "Không thể hiển thị ảnh";
 "cleanup.compare.detailRetry" = "Chỉ xem trước. Không tải được ảnh độ phân giải cao · Thử lại";
 "cleanup.compare.crop" = "Vùng cắt trên ảnh tham chiếu";
+"cleanup.compare.alternate" = "Chuyển qua lại giữa hai ảnh";
+"cleanup.compare.unaligned" = "Không thể xác nhận hai ảnh thẳng hàng. Hãy đặt cạnh nhau hoặc chuyển qua lại để so sánh.";
 "menu.copyImage" = "Sao chép ảnh";
 "menu.copySelectedImages" = "Sao chép ảnh đã chọn (%d ảnh)";
 "menu.pin" = "Giữ cửa sổ trên cùng";

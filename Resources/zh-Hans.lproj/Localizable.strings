@@ -752,6 +752,8 @@ Esc  先关掉右上角的照片信息
 "cleanup.compare.unavailable" = "图片不可用";
 "cleanup.compare.detailRetry" = "仅预览，高清载入失败 · 重试";
 "cleanup.compare.crop" = "参考图上的裁切区域";
+"cleanup.compare.alternate" = "闪切";
+"cleanup.compare.unaligned" = "无法确认两张照片对齐，请使用并排或闪切";
 "menu.copyImage" = "复制图片";
 "menu.copySelectedImages" = "复制所选图片（共 %d 张）";
 "menu.pin" = "窗口置顶";

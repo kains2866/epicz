@@ -1280,6 +1280,7 @@ import PhotoKitProtocolCore
                           let box = descendants(root).compactMap({ $0 as? NSButton }).first(where: {
                               $0.action == NSSelectorFromString("selectPhoto:") && $0.tag == 1
                           }) else { return 1 }
+                    await probe.exerciseModes("\(Int(size.width))-\(name.rawValue)")
                     let label = "multi-\(Int(size.width))-\(name == .aqua ? "light" : "dark")"
                     await probe.measure(label) {
                         box.performClick(nil)
