@@ -2058,6 +2058,7 @@ Arraste uma pasta ou imagem para abrir";
 "gallery.fit" = "Ajustar";
 "gallery.fill" = "Preencher";
 "gallery.size" = "Tamanho das miniaturas da galeria";
+"gallery.columns" = "%d por linha";
 "gallery.open" = "Abrir uma única foto";
 "gallery.focus" = "Foco no item %d";
 "gallery.previewFailed" = "Não foi possível carregar a prévia.";

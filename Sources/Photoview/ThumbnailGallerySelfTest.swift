@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AVFoundation
 
 @MainActor
 enum ThumbnailGallerySelfTest {
@@ -10,6 +11,10 @@ enum ThumbnailGallerySelfTest {
             if !ok { failures += 1; NSLog("GALLERY FAIL %@", message) }
         }
         check(NSApp.mainMenu != nil, "real main menu installed")
+        check(abs(GallerySlider.snapped(0.38) - 0.4) < 1e-9 && GallerySlider.snapped(0.12) == 0.1,
+              "mouse tracking snaps to the nearest grid increment")
+        check(GallerySlider.snapped(1.0999) == 1 && GallerySlider.snapped(1.1) == 1.1,
+              "snapping never opens a photo short of the endpoint")
         for name in ["pair.dng", "LIVE_0001.jpg", "LIVE_0001.mov", "independent-video.mp4"] {
             check(FileManager.default.isReadableFile(atPath: fixtures.appendingPathComponent(name).path), name)
         }
@@ -263,6 +268,16 @@ enum ThumbnailGallerySelfTest {
         old?.finish(.image(image, final: false))
         check(hasPreview() && pool.inFlight == 1 && tile.view.accessibilityLabel()?.contains(loading) == true,
               "a degraded preview remains pending")
+        tile.view.setFrameSize(NSSize(width: 160, height: 160 + GalleryMetrics.captionHeight))
+        tile.view.layoutSubtreeIfNeeded()
+        let photo = tile.view.layer?.sublayers?.first { $0.contents as AnyObject? === image }
+        let fit = AVMakeRect(aspectRatio: CGSize(width: image.width, height: image.height),
+                             insideRect: CGRect(x: 0, y: 0, width: 160, height: 160))
+        check(photo?.frame == fit && photo?.masksToBounds == true, "rounded clip follows the actual fit preview")
+        tile.setFill(true)
+        check(photo?.frame == CGRect(x: 0, y: 0, width: 160, height: 160), "fill expands the same clip to the square")
+        tile.setFill(false)
+        check(photo?.frame == fit && hasPreview(), "reversing fill preserves the preview and restores its edges")
         old?.finish(.cloud)
         let action = retry()
         tile.load(using: pool, edge: 140, fill: false)
@@ -556,8 +571,15 @@ enum ThumbnailGallerySelfTest {
                 capture(grid, named: "gallery-\(width)-\(appearance.rawValue)")
             }
         }
-        GalleryPreferences.fill = true
-        SettingsWindowController.notify(.gallery)
+        let toolbar = grid.subviews.compactMap { $0 as? NSStackView }.first
+        let fillButton = toolbar?.arrangedSubviews.flatMap(\.subviews).flatMap(\.subviews)
+            .compactMap { $0 as? ToolbarButton }.first { $0.toolTip == GalleryPreferences.fillTitle }
+        let beforeFill = grid.offset
+        fillButton?.performClick(nil)
+        check(GalleryPreferences.fill && grid.offset == beforeFill && grid.selection.selected == [18, 19],
+              "fill button changes mode without moving the viewport or selection")
+        try? await Task.sleep(nanoseconds: 260_000_000)
+        capture(grid, named: "gallery-fill-wide")
         window.setContentSize(NSSize(width: 440, height: 500))
         window.appearance = NSAppearance(named: .darkAqua)
         folder.view.layoutSubtreeIfNeeded()
@@ -594,6 +616,25 @@ enum ThumbnailGallerySelfTest {
             slider.doubleValue = slider.maxValue
             slider.sendAction(slider.action, to: slider.target)
             check(folder.gallery.active && slider.doubleValue == 1, "a keyboard slider step cannot open a photo")
+            folder.view.layoutSubtreeIfNeeded()
+            func mouse(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent? {
+                let point = slider.convert(CGPoint(x: x, y: slider.bounds.midY), to: nil)
+                return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            }
+            if let cell = slider.cell as? NSSliderCell,
+               let down = mouse(.leftMouseDown, x: cell.knobRect(flipped: slider.isFlipped).midX),
+               let drag = mouse(.leftMouseDragged, x: slider.bounds.midX * 0.92),
+               let up = mouse(.leftMouseUp, x: slider.bounds.midX * 0.92) {
+                NSApp.postEvent(up, atStart: true)
+                NSApp.postEvent(drag, atStart: true)
+                slider.mouseDown(with: down)
+                check(folder.gallery.active && abs(GalleryPreferences.size - 0.5) < 1e-9 && slider.doubleValue == GalleryPreferences.size,
+                      "native drag commits 0.5 on release (width \(slider.bounds.width), value \(slider.doubleValue), saved \(GalleryPreferences.size))")
+                GalleryPreferences.size = 1
+                SettingsWindowController.notify(.gallery)
+            } else { check(false, "native slider drag events") }
         } else { check(false, "gallery slider available") }
         folder.gallery.panel?.beginZoom(at: nil)
         folder.gallery.panel?.updateZoom(by: 0.2)

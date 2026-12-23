@@ -2058,6 +2058,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "gallery.fit" = "Einpassen";
 "gallery.fill" = "Ausfüllen";
 "gallery.size" = "Miniaturgröße in der Galerie";
+"gallery.columns" = "%d pro Reihe";
 "gallery.open" = "Einzelfoto öffnen";
 "gallery.focus" = "Fokus auf Element %d";
 "gallery.previewFailed" = "Die Vorschau konnte nicht geladen werden.";

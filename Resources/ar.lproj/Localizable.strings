@@ -2058,6 +2058,7 @@ Return  إعادة تسمية الصورة الحالية
 "gallery.fit" = "ملاءمة";
 "gallery.fill" = "تعبئة";
 "gallery.size" = "حجم الصور المصغرة في المعرض";
+"gallery.columns" = "%d في كل صف";
 "gallery.open" = "فتح صورة واحدة";
 "gallery.focus" = "التركيز على العنصر %d";
 "gallery.previewFailed" = "تعذّر تحميل المعاينة.";

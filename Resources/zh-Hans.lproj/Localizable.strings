@@ -2075,6 +2075,7 @@ Esc  先关掉右上角的照片信息
 "gallery.fit" = "完整显示";
 "gallery.fill" = "铺满格子";
 "gallery.size" = "图库缩略图大小";
+"gallery.columns" = "每行 %d 张";
 "gallery.open" = "打开单图";
 "gallery.focus" = "焦点在第 %d 项";
 "gallery.previewFailed" = "无法载入预览。";
