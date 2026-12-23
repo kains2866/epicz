@@ -39,6 +39,82 @@ private final class GalleryGrid: NSCollectionView {
     }
 }
 
+private final class GallerySliderCell: NSSliderCell {
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        let knob = knobRect(flipped: flipped)
+        let track = CGRect(x: rect.minX, y: (controlView?.bounds.midY ?? knob.midY) - 1.5, width: rect.width, height: 3)
+        Theme.overlay(0.18).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+        let rtl = controlView?.userInterfaceLayoutDirection == .rightToLeft
+        let active = CGRect(x: rtl ? knob.midX : track.minX, y: track.minY,
+                            width: max(0, rtl ? track.maxX - knob.midX : knob.midX - track.minX), height: 3)
+        NSColor.labelColor.withAlphaComponent(0.68).setFill()
+        NSBezierPath(roundedRect: active, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    override func drawKnob(_ rect: NSRect) {
+        let radius: CGFloat = isHighlighted ? 7 : 6
+        Theme.gray(dark: 0.94, light: 0.15).setFill()
+        let centerY = controlView?.bounds.midY ?? rect.midY
+        NSBezierPath(ovalIn: CGRect(x: rect.midX - radius, y: centerY - radius, width: 2 * radius, height: 2 * radius)).fill()
+    }
+}
+
+private final class GalleryModeSwitch: NSView {
+    private let marker = CALayer()
+    private var buttons: [ToolbarButton] = []
+    override var intrinsicContentSize: NSSize { NSSize(width: 68, height: 30) }
+
+    init(target: AnyObject, action: Selector) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        marker.cornerRadius = 7
+        marker.frame = CGRect(x: 2, y: 2, width: 32, height: 26)
+        marker.actions = ["position": NSNull(), "backgroundColor": NSNull()]
+        layer?.addSublayer(marker)
+        for (index, title) in [GalleryPreferences.fitTitle, GalleryPreferences.fillTitle].enumerated() {
+            let (box, button) = ToolbarButton.iconButton(target: target,
+                symbol: index == 0 ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+                tip: title, action: action, size: marker.bounds.size, cornerRadius: 7, symbolSize: 13)
+            button.tag = index
+            button.setAccessibilityLabel(title)
+            button.setAccessibilityRole(.radioButton)
+            buttons.append(button)
+            addSubview(box)
+            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(2 + index * 32)).isActive = true
+            box.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+        }
+        refreshColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshColors()
+    }
+
+    private func refreshColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = Theme.overlay(0.07).cgColor
+            marker.backgroundColor = Theme.color(dark: NSColor.white.withAlphaComponent(0.16), light: .white).cgColor
+        }
+    }
+
+    func select(fill: Bool, animated: Bool) -> NSImage? {
+        let index = fill ? 1 : 0
+        for button in buttons {
+            button.contentTintColor = button.tag == index ? .labelColor : .secondaryLabelColor
+            button.setAccessibilityValue(button.tag == index ? 1 : 0)
+        }
+        let start = marker.presentation()?.position ?? marker.position
+        marker.position.x = (userInterfaceLayoutDirection == .rightToLeft) != fill ? 50 : 18
+        if animated && !isHidden { GalleryMotion.animate(marker, key: "position", from: start, to: marker.position) }
+        return buttons[index].image
+    }
+}
+
 private final class GallerySlider: NSSlider {
     weak var gallery: ThumbnailGalleryView?
     private(set) var tracking = false
@@ -94,11 +170,11 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     private let bar = NSStackView()
     private let counter = NSTextField(labelWithString: "")
     private let slider = GallerySlider()
-    private let plus = NSButton()
-    private let minus = NSButton()
-    private let open = NSButton()
-    private let export = NSButton()
-    private let mode = NSSegmentedControl()
+    private let plus = ToolbarButton()
+    private let minus = ToolbarButton()
+    private let open = ToolbarButton()
+    private let export = ToolbarButton()
+    private lazy var mode = GalleryModeSwitch(target: self, action: #selector(changeGalleryMode(_:)))
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var viewportWork: DispatchWorkItem?
     private var lastOffset: CGFloat = 0
@@ -186,11 +262,16 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         center.addObserver(self, selector: #selector(updateHint), name: Shortcuts.didChange, object: nil)
         center.addObserver(self, selector: #selector(windowResigned(_:)), name: NSWindow.didResignKeyNotification, object: nil)
         scroll.contentView.postsBoundsChangedNotifications = true
-        func button(_ symbol: String, _ title: String, _ action: Selector, control existing: NSButton? = nil) {
-            let control = existing ?? NSButton()
-            control.bezelStyle = .texturedRounded
-            control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        func button(_ symbol: String, _ title: String, _ action: Selector, control: ToolbarButton) {
+            control.isBordered = false
+            control.imagePosition = .imageOnly
+            control.contentTintColor = .labelColor
+            control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
             if control.image == nil { control.title = title }
+            control.stripInternalSizeConstraints()
+            control.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            control.heightAnchor.constraint(equalToConstant: 28).isActive = true
             control.target = self
             control.action = action
             control.toolTip = title
@@ -208,17 +289,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         bar.addArrangedSubview(spacer)
-        mode.segmentCount = 2
-        mode.trackingMode = .selectOne
-        for (i, title) in [GalleryPreferences.fitTitle, GalleryPreferences.fillTitle].enumerated() {
-            if let icon = NSImage(systemSymbolName: i == 0 ? "rectangle.compress.vertical" : "rectangle.expand.vertical", accessibilityDescription: title) {
-                mode.setImage(icon, forSegment: i)
-            } else { mode.setLabel(title, forSegment: i) }
-            mode.setToolTip(title, forSegment: i)
-        }
-        mode.selectedSegment = fill ? 1 : 0
-        mode.target = self
-        mode.action = #selector(changeGalleryMode)
+        mode.setContentCompressionResistancePriority(.required, for: .horizontal)
         bar.addArrangedSubview(mode)
         compactMode.addItems(withTitles: ["", GalleryPreferences.fitTitle, GalleryPreferences.fillTitle])
         compactMode.imagePosition = .imageOnly
@@ -231,6 +302,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         bar.addArrangedSubview(compactMode)
         button("minus.magnifyingglass", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)
         slider.gallery = self
+        slider.cell = GallerySliderCell()
         slider.maxValue = endpoint
         slider.doubleValue = previousSize
         slider.isContinuous = true
@@ -532,7 +604,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         guard ViewerSettingsChange.read(note) == .gallery, !trackingZoom else { return }
         let modeChanged = fill != GalleryPreferences.fill
         fill = GalleryPreferences.fill
-        syncMode()
+        syncMode(animated: modeChanged)
         if modeChanged && slider.doubleValue == GalleryPreferences.size {
             for case let cell as ThumbnailGalleryItem in grid.visibleItems() { cell.setFill(fill) }
             scrolled()
@@ -541,20 +613,22 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         slider.doubleValue = GalleryPreferences.size
         applySize(visibleAnchor(at: nil))
     }
-    private func syncMode() {
-        mode.selectedSegment = fill ? 1 : 0
-        compactMode.item(at: 0)?.image = mode.image(forSegment: mode.selectedSegment)
+    private func syncMode(animated: Bool = false) {
+        compactMode.item(at: 0)?.image = mode.select(fill: fill, animated: animated)
         compactMode.toolTip = fill ? GalleryPreferences.fillTitle : GalleryPreferences.fitTitle
         compactMode.setAccessibilityLabel(compactMode.toolTip)
         compactMode.item(at: 1)?.state = fill ? .off : .on
         compactMode.item(at: 2)?.state = fill ? .on : .off
     }
     @objc private func changeCompactMode() {
-        mode.selectedSegment = compactMode.indexOfSelectedItem - 1
-        changeGalleryMode()
+        applyMode(compactMode.indexOfSelectedItem == 2)
     }
-    @objc private func changeGalleryMode() {
-        GalleryPreferences.fill = mode.selectedSegment == 1
+    @objc private func changeGalleryMode(_ sender: NSButton) {
+        applyMode(sender.tag == 1)
+    }
+    private func applyMode(_ newFill: Bool) {
+        guard fill != newFill else { takeFocus(); return }
+        GalleryPreferences.fill = newFill
         SettingsWindowController.notify(.gallery)
         takeFocus()
     }

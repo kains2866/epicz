@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AVFoundation
 
 @MainActor
 enum ThumbnailGallerySelfTest {
@@ -263,6 +264,16 @@ enum ThumbnailGallerySelfTest {
         old?.finish(.image(image, final: false))
         check(hasPreview() && pool.inFlight == 1 && tile.view.accessibilityLabel()?.contains(loading) == true,
               "a degraded preview remains pending")
+        tile.view.setFrameSize(NSSize(width: 160, height: 160 + GalleryMetrics.captionHeight))
+        tile.view.layoutSubtreeIfNeeded()
+        let photo = tile.view.layer?.sublayers?.first { $0.contents as AnyObject? === image }
+        let fit = AVMakeRect(aspectRatio: CGSize(width: image.width, height: image.height),
+                             insideRect: CGRect(x: 0, y: 0, width: 160, height: 160))
+        check(photo?.frame == fit && photo?.masksToBounds == true, "rounded clip follows the actual fit preview")
+        tile.setFill(true)
+        check(photo?.frame == CGRect(x: 0, y: 0, width: 160, height: 160), "fill expands the same clip to the square")
+        tile.setFill(false)
+        check(photo?.frame == fit && hasPreview(), "reversing fill preserves the preview and restores its edges")
         old?.finish(.cloud)
         let action = retry()
         tile.load(using: pool, edge: 140, fill: false)
@@ -556,8 +567,15 @@ enum ThumbnailGallerySelfTest {
                 capture(grid, named: "gallery-\(width)-\(appearance.rawValue)")
             }
         }
-        GalleryPreferences.fill = true
-        SettingsWindowController.notify(.gallery)
+        let toolbar = grid.subviews.compactMap { $0 as? NSStackView }.first
+        let fillButton = toolbar?.arrangedSubviews.flatMap(\.subviews).flatMap(\.subviews)
+            .compactMap { $0 as? ToolbarButton }.first { $0.toolTip == GalleryPreferences.fillTitle }
+        let beforeFill = grid.offset
+        fillButton?.performClick(nil)
+        check(GalleryPreferences.fill && grid.offset == beforeFill && grid.selection.selected == [18, 19],
+              "fill button changes mode without moving the viewport or selection")
+        try? await Task.sleep(nanoseconds: 260_000_000)
+        capture(grid, named: "gallery-fill-wide")
         window.setContentSize(NSSize(width: 440, height: 500))
         window.appearance = NSAppearance(named: .darkAqua)
         folder.view.layoutSubtreeIfNeeded()

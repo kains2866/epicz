@@ -1,7 +1,42 @@
 import AppKit
+import AVFoundation
+
+enum GalleryMotion {
+    static func animate(_ layer: CALayer, key: String, from: Any, to: Any) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            layer.removeAnimation(forKey: key)
+            return
+        }
+        let animation = CABasicAnimation(keyPath: key)
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = 0.22
+        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.26, 1)
+        layer.add(animation, forKey: key)
+    }
+}
 
 private final class GalleryTile: NSView {
     let photo = CALayer()
+    var fill = false
+    var previewSize = CGSize.zero
+
+    // Aspect-fill against a moving clip keeps the image centered and undistorted.
+    func updatePhoto(animated: Bool = false) {
+        let square = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.width)
+        let target = fill || previewSize == .zero || square.isEmpty ? square : AVMakeRect(aspectRatio: previewSize, insideRect: square)
+        guard photo.frame != target else { return }
+        let start = photo.presentation()?.bounds ?? photo.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        photo.frame = target
+        if animated && !start.isEmpty {
+            GalleryMotion.animate(photo, key: "bounds", from: start, to: photo.bounds)
+        } else {
+            photo.removeAnimation(forKey: "bounds")
+        }
+        CATransaction.commit()
+    }
     let caption = NSTextField(labelWithString: "")
     let dots = TagDotsView()
     let check = NSImageView()
@@ -14,10 +49,7 @@ private final class GalleryTile: NSView {
     override func layout() {
         super.layout()
         let side = bounds.width
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        photo.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        CATransaction.commit()
+        updatePhoto()
         caption.frame = CGRect(x: 0, y: side + 2, width: side, height: GalleryMetrics.captionHeight - 2)
         dots.frame = CGRect(origin: CGPoint(x: 6, y: side - dots.intrinsicContentSize.height - 6), size: dots.intrinsicContentSize)
         check.frame = CGRect(x: side - 26, y: 6, width: 20, height: 20)
@@ -43,7 +75,14 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     private var dimensions = CGSize.zero
     private var requested: CGFloat = 0
     private var latestSize: (edge: CGFloat, fill: Bool) = (0, false)
-    private var image: CGImage?
+    private var image: CGImage? {
+        didSet {
+            tile.photo.contents = image
+            tile.previewSize = image.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+            if image == nil { tile.photo.removeAnimation(forKey: "bounds") }
+            tile.updatePhoto()
+        }
+    }
     private var retryPreview: (() -> Bool)?
     private var isVideo = false
     private var captionTitle = ""
@@ -56,11 +95,14 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     override func loadView() {
         view = tile
         tile.wantsLayer = true
-        tile.layer?.cornerRadius = 6
+        tile.layer?.cornerRadius = 7
+        tile.layer?.cornerCurve = .continuous
         tile.photo.masksToBounds = true
-        tile.photo.cornerRadius = 5
+        tile.photo.cornerRadius = 7
+        tile.photo.cornerCurve = .continuous
+        tile.photo.contentsGravity = .resizeAspectFill
         tile.photo.backgroundColor = NSColor.gray.withAlphaComponent(0.1).cgColor
-        tile.photo.actions = ["contents": NSNull(), "contentsGravity": NSNull()]
+        tile.photo.actions = ["contents": NSNull()]
         tile.layer?.addSublayer(tile.photo)
         tile.caption.alignment = .center
         tile.caption.lineBreakMode = .byTruncatingMiddle
@@ -134,15 +176,17 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     func highlight(focused: Bool, selected: Bool, fill: Bool) {
         tile.check.isHidden = !selected
         tile.setAccessibilitySelected(selected)
-        tile.layer?.borderWidth = focused ? 3 : 0
+        tile.layer?.borderWidth = focused ? 2 : 0
         tile.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
-        tile.layer?.backgroundColor = selected ? NSColor.selectedContentBackgroundColor.withAlphaComponent(0.25).cgColor : nil
-        tile.photo.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
+        tile.layer?.backgroundColor = selected ? NSColor.selectedContentBackgroundColor.withAlphaComponent(0.15).cgColor : nil
+        tile.fill = fill
+        tile.updatePhoto()
     }
 
     func setFill(_ fill: Bool) {
         latestSize.fill = fill
-        tile.photo.contentsGravity = fill ? .resizeAspectFill : .resizeAspect
+        tile.fill = fill
+        tile.updatePhoto(animated: image != nil)
     }
 
     static func targetPixels(edge: CGFloat, fill: Bool, dimensions: CGSize) -> CGFloat {
@@ -172,13 +216,11 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
             case .invalidated:
                 self.binding = nil
                 self.image = nil
-                self.tile.photo.contents = nil
                 self.status("exclamationmark.triangle", L10n.t("gallery.previewFailed", "无法载入预览。"))
                 return
             case .cloud, .failure, .timedOut:
                 if case .timedOut = result {
                     self.image = nil
-                    self.tile.photo.contents = nil
                 }
                 // Invalidate any queued fill upgrade and tie the action to this exact failure.
                 let failure = UUID()
@@ -244,7 +286,6 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
     private func show(_ preview: CGImage) {
         if let image, max(image.width, image.height) > max(preview.width, preview.height) { return }
         image = preview
-        tile.photo.contents = preview
     }
 
     func clear() {
@@ -259,7 +300,6 @@ final class ThumbnailGalleryItem: NSCollectionViewItem {
         captionMarked = false
         captionDuration = nil
         statusMessage = nil
-        tile.photo.contents = nil
         tile.caption.stringValue = ""
         retryPreview = nil
         tile.setAccessibilityCustomActions(nil)
