@@ -62,6 +62,7 @@ final class LibraryPhotoComparison {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.view.window, window === (event.window ?? NSApp.keyWindow),
                       window.attachedSheet == nil, !self.view.isHidden else { return event }
+                if ContextHelpPanel.dismissForKey(event, in: window) { return nil }
                 if event.keyCode == 53, event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty {
                     self.close()
                     return nil

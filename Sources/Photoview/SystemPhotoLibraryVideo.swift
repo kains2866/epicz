@@ -200,9 +200,9 @@ final class LibraryVideoPlayback {
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak view] event in
             guard let self, let view, let window = view.window, event.window === window,
-                  let responder = window.firstResponder as? NSView, responder.isDescendant(of: view),
-                  self.onPlayerKey?(event) == true else { return event }
-            return nil
+                  let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) else { return event }
+            if ContextHelpPanel.dismissForKey(event, in: window) { return nil }
+            return self.onPlayerKey?(event) == true ? nil : event
         }
         // The final time tick can precede AVPlayer's automatic pause at the end.
         rateObservation = player.observe(\.rate, options: .new) { [weak self, weak player] _, _ in

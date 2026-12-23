@@ -84,6 +84,7 @@ final class EpiczBeforeAfterController: NSObject {
             guard let self, let active = self.session, active.id == id, let window = active.window,
                   (event.window ?? NSApp.keyWindow) === window, window.attachedSheet == nil
             else { return event }
+            if ContextHelpPanel.dismissForKey(event, in: window) { return nil }
             if event.keyCode == 53, event.modifierFlags.intersection(KeyCombo.relevantMods).isEmpty {
                 self.close(returningToPair: true)
                 self.onEscape?()
