@@ -218,6 +218,28 @@ import PhotoKitProtocolCore
     func photoForReview(_ id: String) -> CleanupPhoto? { photos[id] ?? pendingReview.photos[id] }
     private(set) var restoring = false
     private(set) var refreshedCount: Int?
+    // Snapshot counts describe the preview. Each subsequent pass has its own workload.
+    struct SyncProgress {
+        enum Phase: String { case syncChanges, syncOriginals, syncPreparing, syncVisual, syncSaving }
+        let phase: Phase
+        let completed: Int
+        let total: Int
+        var text: String {
+            let title = cleanupText(phase.rawValue)
+            return total > 0 ? "\(title) \(completed) / \(total)" : title
+        }
+    }
+    private(set) var syncProgress: SyncProgress?
+
+    private func reportSync(_ phase: SyncProgress.Phase, _ completed: Int = 0, _ total: Int = 0, preview: Bool = false) {
+        guard !stopped else { return }
+        let changed = syncProgress?.phase != phase
+        syncProgress = SyncProgress(phase: phase, completed: completed, total: total)
+        if preview || changed || (total > 0 && completed == total) || Date().timeIntervalSince(lastUpdate) >= 0.25 {
+            lastUpdate = Date()
+            update?(preview)
+        }
+    }
     private(set) var rebuilding = false
     private(set) var enumerating = false
     private(set) var restored = 0
@@ -266,6 +288,7 @@ import PhotoKitProtocolCore
         pendingReview.cancel()
         saveCompleted()
         stopped = true
+        syncProgress = nil
         wake()
         updateActivity()
         task?.cancel()
@@ -294,6 +317,7 @@ import PhotoKitProtocolCore
             await saving?.value
             if await ready() { await refreshIndex() }
             if let lease { await index.end(lease.ticket) }
+            syncProgress = nil
             if await ready(), valid, historyCurrent, !background || snapshotPersisted {
                 restoring = false
                 finished = true
@@ -642,7 +666,9 @@ extension CleanupRun {
                 return
             }
             next = updated
+            reportSync(.syncSaving)
         } else {
+            syncProgress = nil
             guard await ready(), valid, historyCurrent else { return }
             if restoring {
                 session = CleanupScanSession()
@@ -736,7 +762,7 @@ extension CleanupRun {
 #if DEBUG
         debugEvent?("snapshotPreview")
 #endif
-        update?(true)
+        reportSync(positions.isEmpty ? .syncPreparing : .syncChanges, 0, positions.count, preview: true)
 
         var next = saved
         if positions.isEmpty {
@@ -751,11 +777,15 @@ extension CleanupRun {
         }
         // Feature prints are large. Flush bounded batches and read them back
         // by version only if a query actually needs the print.
-        for position in positions.keys.sorted() {
+        for (offset, position) in positions.keys.sorted().enumerated() {
             guard await ready(), activeLease === lease else { return nil }
             let item = assets.item(at: position)
             guard item.id == positions[position] else { return nil }
-            if item.isVideo { next.videoIDs.insert(prefix + item.id); continue }
+            if item.isVideo {
+                next.videoIDs.insert(prefix + item.id)
+                reportSync(.syncChanges, offset + 1, positions.count)
+                continue
+            }
             guard await waitForBackgroundBudget(), await ready(), activeLease === lease,
                   let input = await prepare(.asset(item), lease: lease), await ready() else { return nil }
             let (photo, bucket) = describe(input)
@@ -767,7 +797,9 @@ extension CleanupRun {
                 pending.append(entry)
             }
             if pending.count >= 64 { saveCompleted(); await saving?.value }
+            reportSync(.syncChanges, offset + 1, positions.count)
         }
+        reportSync(.syncPreparing)
         saveCompleted()
         await saving?.value
         if let history, history.dateSort != nil {
@@ -785,7 +817,8 @@ extension CleanupRun {
             after = await project(next)
         }
         if !after.needsDigest.isEmpty {
-            for id in after.needsDigest {
+            reportSync(.syncOriginals, 0, after.needsDigest.count)
+            for (offset, id) in after.needsDigest.enumerated() {
                 guard await waitForBackgroundBudget(), await ready(), activeLease === lease, let photo = after.photos[id],
                       let asset = photo.asset, let provider = source.provider else { return nil }
                 let cacheID = "sha256:" + id
@@ -796,7 +829,9 @@ extension CleanupRun {
                     next.entries[id]?.digest = digest
                     pending.append(.init(id: cacheID, version: photo.key.version, data: Data(digest.utf8)))
                 }
+                reportSync(.syncOriginals, offset + 1, after.needsDigest.count)
             }
+            reportSync(.syncPreparing)
             after = await project(next)
         }
 #if DEBUG
@@ -804,31 +839,41 @@ extension CleanupRun {
 #endif
         guard await ready(), activeLease === lease,
               let queries = await next.queries(previous: saved, before: before, after: after, changed: dirty) else { return nil }
+        guard await compareChanges(queries, library: &next, after: after, lease: lease) else { return nil }
+        return next
+    }
+
+    private func compareChanges(_ queries: [CleanupSavedLibrary.Query], library next: inout CleanupSavedLibrary,
+                                after: CleanupSavedLibrary.Result, lease: Lease) async -> Bool {
         let visual = CleanupVisualEngine()
 #if DEBUG
         incrementalEngine = visual
 #endif
         var restored = Set<String>()
-        var pairs = Dictionary(grouping: saved.matches, by: \.b)
-        for query in queries {
-            guard await ready(), activeLease === lease else { return nil }
+        var pairs = Dictionary(grouping: next.matches, by: \.b)
+        if !queries.isEmpty { reportSync(.syncVisual, 0, queries.count) }
+        for (offset, query) in queries.enumerated() {
+            guard await ready(), activeLease === lease else { return false }
             let id = query.id
             pairs[id] = nil
             next.entries[id]?.retryPair = false
-            guard !query.peers.isEmpty else { continue }
+            guard !query.peers.isEmpty else {
+                reportSync(.syncVisual, offset + 1, queries.count)
+                continue
+            }
             var current: CleanupFeatures?
             for peer in query.peers.union([id]) where peer == id || !restored.contains(peer) {
-                guard let photo = after.photos[peer] else { return nil }
+                guard let photo = after.photos[peer] else { return false }
                 let version = Self.featureVersion(photo)
 #if DEBUG
                 debugEvent?("snapshotFeatureRead")
 #endif
                 guard let data = await load(id: peer, version: version, lease: lease),
-                      let features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data) else { return nil }
+                      let features = try? PropertyListDecoder().decode(CleanupFeatures.self, from: data) else { return false }
                 if peer == id { current = features }
                 if restored.insert(peer).inserted { await visual.restore(photo, version: version, features: features) }
             }
-            guard let current, let photo = after.photos[id] else { return nil }
+            guard let current, let photo = after.photos[id] else { return false }
             let photos = after.photos
 #if DEBUG
             debugEvent?("snapshotCompare")
@@ -844,14 +889,15 @@ extension CleanupRun {
                 pending.append(entry)
             }
             if pending.count >= 64 { saveCompleted(); await saving?.value }
+            reportSync(.syncVisual, offset + 1, queries.count)
         }
-        guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
+        guard await ready(), valid, historyCurrent, activeLease === lease else { return false }
         let representatives = Set(after.representatives)
         next.matches = after.representatives.flatMap { pairs[$0] ?? [] }.filter { representatives.contains($0.a) }
         adopt(after, matches: next.matches)
 #if DEBUG
         debugEvent?("batchEnd")
 #endif
-        return next
+        return true
     }
 }

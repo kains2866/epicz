@@ -287,6 +287,11 @@ Return  表示中の画像を名称変更
 "cleanup.ui.indexCleared" = "整理用インデックスを消去しました。確認履歴は保持されます。";
 "cleanup.ui.backgroundSnapshot" = "バックグラウンドのスナップショット";
 "cleanup.ui.backgroundSyncing" = "写真ライブラリの変更を同期中…";
+"cleanup.ui.syncChanges" = "変更を処理中";
+"cleanup.ui.syncOriginals" = "オリジナルを確認中";
+"cleanup.ui.syncPreparing" = "比較を準備中…";
+"cleanup.ui.syncVisual" = "写真の見た目を比較中";
+"cleanup.ui.syncSaving" = "整理結果を保存中…";
 "cleanup.ui.backgroundSyncingCount" = "写真ライブラリの変更 %d 件を同期中…";
 "cleanup.ui.backgroundBuilding" = "写真ライブラリのスナップショットを作成中";
 "cleanup.ui.backgroundPermission" = "バックグラウンドでのスキャンには、写真ライブラリへのフルアクセスが必要です。";

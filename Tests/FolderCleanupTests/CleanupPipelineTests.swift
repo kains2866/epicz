@@ -211,6 +211,64 @@ import XCTest
         await index.end(ticket)
     }
 
+    func testIncrementalProgressUsesCurrentPassInsteadOfRestoredCount() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let first = FakeAssets(count: 4, modificationDate: stamp)
+        first.cleanupHistory = history(1)
+        _ = try await scan(library, first, index: index)
+        let assets = FakeAssets(count: 6, modificationDate: stamp)
+        assets.cleanupHistory = history(2, changes: ["4", "5"])
+        let source = CleanupSource.photos(library, assets, "Test", nil, false)
+        let run = CleanupRun(source, full: false, index: index)
+        _ = NSApplication.shared
+        let parent = NSWindow()
+        let controller = CleanupWindowController(parent: parent, source: source) { _ in }
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        let controls = views(try XCTUnwrap(controller.window?.contentView))
+        let label = try XCTUnwrap(controls.first { $0.identifier?.rawValue == "cleanup.scanProgress" } as? NSTextField)
+        let bar = try XCTUnwrap(controls.compactMap { $0 as? NSProgressIndicator }.first { $0.style == .bar })
+        var passes = [CleanupRun.SyncProgress]()
+        run.update = { [weak run] _ in
+            guard let run else { return }
+            controller.updateProgress(run)
+            guard let pass = run.syncProgress else { return }
+            passes.append(pass)
+            XCTAssertTrue(label.stringValue.contains(pass.text))
+            XCTAssertEqual(bar.isIndeterminate, pass.total == 0)
+            if pass.total > 0 {
+                XCTAssertEqual(bar.maxValue, Double(pass.total))
+                XCTAssertEqual(bar.doubleValue, Double(pass.completed))
+            }
+            if pass.phase == .syncVisual, pass.completed == 0 {
+                run.paused = true
+                controller.updateProgress(run)
+                XCTAssertTrue(label.stringValue.contains(cleanupText("paused")))
+                XCTAssertTrue(label.stringValue.contains(pass.text))
+                for (width, appearance) in [(640, NSAppearance.Name.aqua), (1040, .darkAqua)] {
+                    controller.window?.appearance = NSAppearance(named: appearance)
+                    controller.window?.setContentSize(NSSize(width: width, height: 620))
+                    controller.window?.contentView?.layoutSubtreeIfNeeded()
+                    let prefix = "\(cleanupText("paused")) · \(pass.text)" as NSString
+                    XCTAssertGreaterThanOrEqual(label.bounds.width, prefix.size(withAttributes: [.font: label.font!]).width)
+                }
+                run.paused = false
+            }
+        }
+        run.start()
+        await run.waitForCompletion()
+        XCTAssertTrue(run.finished)
+        XCTAssertNil(run.syncProgress)
+        XCTAssertFalse(bar.isIndeterminate)
+        XCTAssertEqual(passes.first?.phase, .syncChanges)
+        XCTAssertEqual(passes.first?.total, 2)
+        XCTAssertTrue(passes.contains { $0.phase == .syncPreparing })
+        let visual = passes.filter { $0.phase == .syncVisual }
+        XCTAssertEqual(visual.first?.completed, 0)
+        XCTAssertEqual(visual.last?.completed, visual.first?.total)
+        XCTAssertEqual(passes.last?.phase, .syncSaving)
+    }
+
     func testUnchangedPhotosDoNotWalkAssetsAfterReopen() async throws {
         let (_, index) = try fixture()
         let library = try provider()
@@ -503,6 +561,7 @@ import XCTest
         XCTAssertTrue(run.restoring)
         XCTAssertEqual(library.requests.map(\.asset), ["1"])
         run.cancel()
+        XCTAssertNil(run.syncProgress)
         try await waitUntil { !library.cancelled.isEmpty }
         XCTAssertFalse(run.finished)
         library.analysisResult = image

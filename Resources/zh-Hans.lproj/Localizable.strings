@@ -299,6 +299,11 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.indexCleared" = "清理索引已清除。审核记录已保留。";
 "cleanup.ui.backgroundSnapshot" = "后台快照";
 "cleanup.ui.backgroundSyncing" = "正在同步图库变更…";
+"cleanup.ui.syncChanges" = "正在处理变更";
+"cleanup.ui.syncOriginals" = "正在核对原件";
+"cleanup.ui.syncPreparing" = "正在准备比对…";
+"cleanup.ui.syncVisual" = "正在进行视觉比对";
+"cleanup.ui.syncSaving" = "正在保存清理结果…";
 "cleanup.ui.backgroundSyncingCount" = "正在同步 %d 项变更";
 "cleanup.ui.backgroundBuilding" = "正在建立图库快照";
 "cleanup.ui.backgroundPermission" = "后台扫描需要完整的照片图库访问权限。";

@@ -350,6 +350,8 @@ import CleanupCore
                 statusText = cleanupText("backgroundIndexUnavailable")
                 releaseBackground(cancel: false)
             }
+        } else if let sync = scan.syncProgress {
+            statusText = sync.text
         } else if let count = scan.refreshedCount {
             statusText = L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", count)
         } else {

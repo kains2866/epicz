@@ -287,6 +287,11 @@ Return  Переименовать текущее изображение
 "cleanup.ui.indexCleared" = "Индекс очистки сброшен. История решений сохранена.";
 "cleanup.ui.backgroundSnapshot" = "Фоновый снимок";
 "cleanup.ui.backgroundSyncing" = "Синхронизация изменений медиатеки…";
+"cleanup.ui.syncChanges" = "Обработка изменений";
+"cleanup.ui.syncOriginals" = "Проверка оригиналов";
+"cleanup.ui.syncPreparing" = "Подготовка к сравнению…";
+"cleanup.ui.syncVisual" = "Визуальное сравнение фото";
+"cleanup.ui.syncSaving" = "Сохранение результатов…";
 "cleanup.ui.backgroundSyncingCount" = "Синхронизация изменений медиатеки (%d)…";
 "cleanup.ui.backgroundBuilding" = "Создание снимка медиатеки";
 "cleanup.ui.backgroundPermission" = "Для фонового сканирования нужен полный доступ к медиатеке Фото.";

@@ -1003,6 +1003,8 @@ private final class CleanupPanel: NSWindow {
     func beginVerification(_ task: Task<Void, Never>, total: Int) {
         deletionInProgress = true
         verificationTask = task
+        progress.stopAnimation(nil)
+        progress.isIndeterminate = false
         progress.isHidden = false
         progress.maxValue = Double(total)
         verificationProgress(0)
@@ -1057,8 +1059,18 @@ private final class CleanupPanel: NSWindow {
     func updateProgress(_ scan: CleanupRun) {
         guard !deletionInProgress else { return }
         let count = scan.completed
-        progress.maxValue = Double(max(1, scan.total))
-        progress.doubleValue = Double(count)
+        let sync = scan.syncProgress
+        let indeterminate = sync?.total == 0
+        if progress.isIndeterminate != indeterminate {
+            progress.stopAnimation(nil)
+            progress.isIndeterminate = indeterminate
+        }
+        if indeterminate {
+            if scan.paused { progress.stopAnimation(nil) } else { progress.startAnimation(nil) }
+        } else {
+            progress.maxValue = Double(max(1, sync?.total ?? scan.total))
+            progress.doubleValue = Double(sync?.completed ?? count)
+        }
         if progress.isHidden != isScanFinished {
             progress.isHidden = isScanFinished
             window?.contentView?.layoutSubtreeIfNeeded()
@@ -1084,6 +1096,12 @@ private final class CleanupPanel: NSWindow {
         if scan.stopped && refreshingLibrary {
             parts.append(showsBackgroundProgress ? cleanupText("backgroundSyncing") :
                 L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
+        } else if let sync {
+            if scan.paused { parts.append(cleanupText("paused")) }
+            parts.append(sync.text)
+            if !scan.paused, let changes = scan.refreshedCount, changes > 0 {
+                parts.append(L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes))
+            }
         } else if scan.stopped || (scan.paused && !scan.finished) {
             parts.append(cleanupText(scan.stopped ? "stopped" : "paused") + " \(count) / \(scan.total)")
         } else if showsBackgroundProgress, scan.finished, scan.refreshedCount == 0,

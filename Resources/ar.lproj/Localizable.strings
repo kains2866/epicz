@@ -287,6 +287,11 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.indexCleared" = "تم مسح فهرس التنظيف. تم الاحتفاظ بسجل المراجعة.";
 "cleanup.ui.backgroundSnapshot" = "لقطة محفوظة في الخلفية";
 "cleanup.ui.backgroundSyncing" = "تجري مزامنة تغييرات مكتبة الصور…";
+"cleanup.ui.syncChanges" = "معالجة التغييرات";
+"cleanup.ui.syncOriginals" = "التحقق من الصور الأصلية";
+"cleanup.ui.syncPreparing" = "جارٍ التحضير للمقارنة…";
+"cleanup.ui.syncVisual" = "مقارنة الصور بصريًا";
+"cleanup.ui.syncSaving" = "جارٍ حفظ النتائج…";
 "cleanup.ui.backgroundSyncingCount" = "تجري مزامنة تغييرات مكتبة الصور (%d)…";
 "cleanup.ui.backgroundBuilding" = "يجري إنشاء لقطة لمكتبة الصور";
 "cleanup.ui.backgroundPermission" = "يتطلب الفحص في الخلفية وصولاً كاملاً إلى الصور.";
