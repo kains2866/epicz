@@ -323,12 +323,19 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertEqual(checks[0].state, .on)
         XCTAssertEqual(checks[1].state, .off)
         XCTAssertEqual(selections.count, 1)
-        let modes = try XCTUnwrap(view.subviews.compactMap { $0 as? NSSegmentedControl }.first { $0.label(forSegment: 0) == "A" })
-        for segment in [0, 2, 1] {
-            modes.selectedSegment = segment
-            modes.sendAction(modes.action, to: modes.target)
-            XCTAssertEqual(panels.map(\.isHidden), [segment == 2, segment == 0])
-        }
+        let modes = try XCTUnwrap(view.subviews.compactMap { $0 as? GalleryModeSwitch }.first)
+        let buttons = modes.subviews.flatMap(\.subviews).compactMap { $0 as? ToolbarButton }.sorted { $0.tag < $1.tag }
+        XCTAssertEqual(buttons.map(\.tag), [0, 1, 2])
+        XCTAssertFalse(buttons[1].isEnabled, "A blank image cannot establish alignment")
+        let shared = try XCTUnwrap(view.subviews.compactMap { $0 as? EpiczBeforeAfterView }.first)
+        buttons[2].performClick(nil)
+        XCTAssertEqual(shared.visibleSide, 1)
+        view.togglePreview()
+        XCTAssertEqual(shared.visibleSide, 0)
+        XCTAssertEqual(view.activeID, "0")
+        buttons[0].performClick(nil)
+        XCTAssertTrue(shared.isHidden)
+        XCTAssertTrue(panels.allSatisfy { !$0.isHidden })
     }
 
     @MainActor func testOnlyARevealedComparisonCanFocusItsActiveImage() async throws {
@@ -504,7 +511,8 @@ final class CleanupComparisonTests: XCTestCase {
         let checks = buttons.filter { $0.action == NSSelectorFromString("selectPhoto:") }
         XCTAssertEqual(checks.count, 2)
         XCTAssertTrue(checks.allSatisfy(\.isHidden))
-        XCTAssertEqual(children.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && $0.stringValue == items[0].title }.count, 2)
+        let names = children.compactMap { $0 as? NSTextField }.filter { !$0.isHidden && $0.toolTip == items[0].title }
+        XCTAssertEqual(names.map(\.stringValue), ["A   " + items[0].title, "B   " + items[1].title])
         let pairActions = buttons.compactMap { $0 as? CleanupActionButton }.filter { !$0.isHidden }
         XCTAssertEqual(pairActions.compactMap { $0.identifier?.rawValue }.sorted(), ["cleanup.keep.0", "cleanup.keep.1"])
         for button in pairActions {

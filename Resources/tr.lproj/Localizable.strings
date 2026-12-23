@@ -740,6 +740,8 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.compare.unavailable" = "Görüntü kullanılamıyor";
 "cleanup.compare.detailRetry" = "Yalnızca önizleme. Yüksek çözünürlük yüklenemedi · Tekrar dene";
 "cleanup.compare.crop" = "Referanstaki kırpma alanı";
+"cleanup.compare.alternate" = "Fotoğraflar arasında geçiş yap";
+"cleanup.compare.unaligned" = "Hizalama doğrulanamadı. Fotoğrafları yan yana veya sırayla karşılaştırın.";
 "menu.copyImage" = "Görseli Kopyala";
 "menu.copySelectedImages" = "Seçili Görselleri Kopyala (%d)";
 "menu.pin" = "Pencereyi üstte tut";

@@ -740,6 +740,8 @@ Return  Переименовать текущее изображение
 "cleanup.compare.unavailable" = "Изображение недоступно";
 "cleanup.compare.detailRetry" = "Только предпросмотр. Ошибка загрузки в высоком качестве · Повторить";
 "cleanup.compare.crop" = "Область обрезки на эталоне";
+"cleanup.compare.alternate" = "Переключать фотографии";
+"cleanup.compare.unaligned" = "Совмещение не подтверждено. Сравните фото рядом или переключайтесь между ними.";
 "menu.copyImage" = "Скопировать изображение";
 "menu.copySelectedImages" = "Скопировать выбранные изображения (%d)";
 "menu.pin" = "Окно поверх других";

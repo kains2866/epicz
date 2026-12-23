@@ -55,7 +55,7 @@ private final class GallerySliderCell: NSSliderCell {
                             width: max(0, rtl ? track.maxX - x : x - track.minX), height: height)
         NSColor.labelColor.withAlphaComponent(0.68).setFill()
         NSBezierPath(roundedRect: active, xRadius: 1.5, yRadius: 1.5).fill()
-        guard slider?.tracking == true else { return }
+        guard slider?.tracking == true, slider?.gallery != nil else { return }
         let travel = max(0, track.width - knob.width)
         NSColor.secondaryLabelColor.setFill()
         for i in 0...GallerySlider.intervals {
@@ -65,7 +65,7 @@ private final class GallerySliderCell: NSSliderCell {
     }
 
     override func drawKnob(_ rect: NSRect) {
-        let opening = slider?.tracking == true && doubleValue >= maxValue
+        let opening = slider?.gallery != nil && slider?.tracking == true && doubleValue >= maxValue
         let width: CGFloat = opening ? 22 : (expanded ? 18 : 16)
         let height: CGFloat = opening ? 16 : (expanded ? 12 : 10)
         let centerY = controlView?.bounds.midY ?? rect.midY
@@ -79,12 +79,14 @@ private final class GallerySliderCell: NSSliderCell {
     }
 }
 
-private final class GalleryModeSwitch: NSView {
+final class GalleryModeSwitch: NSView {
     private let marker = CALayer()
     private var buttons: [ToolbarButton] = []
-    override var intrinsicContentSize: NSSize { NSSize(width: 68, height: 30) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 4 + 32 * CGFloat(buttons.count), height: 30) }
 
-    init(target: AnyObject, action: Selector) {
+    init(target: AnyObject, action: Selector, options: [(String, String)] = [
+        ("rectangle.compress.vertical", GalleryPreferences.fitTitle), ("rectangle.expand.vertical", GalleryPreferences.fillTitle)
+    ]) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 9
@@ -92,9 +94,9 @@ private final class GalleryModeSwitch: NSView {
         marker.frame = CGRect(x: 2, y: 2, width: 32, height: 26)
         marker.actions = ["position": NSNull(), "backgroundColor": NSNull()]
         layer?.addSublayer(marker)
-        for (index, title) in [GalleryPreferences.fitTitle, GalleryPreferences.fillTitle].enumerated() {
+        for (index, (symbol, title)) in options.enumerated() {
             let (box, button) = ToolbarButton.iconButton(target: target,
-                symbol: index == 0 ? "rectangle.compress.vertical" : "rectangle.expand.vertical",
+                symbol: symbol,
                 tip: title, action: action, size: marker.bounds.size, cornerRadius: 7, symbolSize: 13)
             button.tag = index
             button.setAccessibilityLabel(title)
@@ -121,20 +123,32 @@ private final class GalleryModeSwitch: NSView {
         }
     }
 
-    func select(fill: Bool, animated: Bool) -> NSImage? {
-        let index = fill ? 1 : 0
+    func setEnabled(_ enabled: Bool, at index: Int, tip: String) {
+        buttons[index].isEnabled = enabled
+        buttons[index].toolTip = tip
+        buttons[index].setAccessibilityHelp(tip)
+    }
+
+    @discardableResult func select(index: Int, animated: Bool) -> NSImage? {
+        marker.isHidden = !buttons.indices.contains(index)
         for button in buttons {
             button.contentTintColor = button.tag == index ? .labelColor : .secondaryLabelColor
             button.setAccessibilityValue(button.tag == index ? 1 : 0)
         }
+        guard buttons.indices.contains(index) else { return nil }
         let start = marker.presentation()?.position ?? marker.position
-        marker.position.x = (userInterfaceLayoutDirection == .rightToLeft) != fill ? 50 : 18
+        let column = userInterfaceLayoutDirection == .rightToLeft ? buttons.count - 1 - index : index
+        marker.position.x = CGFloat(18 + column * 32)
         if animated && !isHidden { GalleryMotion.animate(marker, key: "position", from: start, to: marker.position) }
         return buttons[index].image
     }
 }
 
 final class GallerySlider: NSSlider {
+    func configureTrack() {
+        cell = GallerySliderCell()
+        isContinuous = true
+    }
     static let intervals = 11 // Ten grid increments and a separate single-photo endpoint.
     static let step = 1.0 / Double(intervals - 1)
     static func snapped(_ value: Double) -> Double {
@@ -183,6 +197,13 @@ final class GallerySlider: NSSlider {
     override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
     override func mouseDown(with event: NSEvent) {
+        if gallery == nil {
+            tracking = true
+            super.mouseDown(with: event)
+            tracking = false
+            needsDisplay = true
+            return
+        }
         guard let window, let gallery, !gallery.trackingZoom, let cell = cell as? NSSliderCell else { return }
         gallery.beginZoom(at: nil)
         guard gallery.trackingZoom else { return }
@@ -399,10 +420,9 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         bar.addArrangedSubview(compactMode)
         button("square.grid.3x3", ShortcutAction.zoomOut.title, #selector(smaller), control: minus)
         slider.gallery = self
-        slider.cell = GallerySliderCell()
+        slider.configureTrack()
         slider.maxValue = endpoint
         slider.doubleValue = previousSize
-        slider.isContinuous = true
         slider.target = self
         slider.action = #selector(slid)
         slider.setAccessibilityLabel(GalleryPreferences.sizeTitle)
@@ -731,7 +751,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         applySize(visibleAnchor(at: nil))
     }
     private func syncMode(animated: Bool = false) {
-        compactMode.item(at: 0)?.image = mode.select(fill: fill, animated: animated)
+        compactMode.item(at: 0)?.image = mode.select(index: fill ? 1 : 0, animated: animated)
         compactMode.toolTip = fill ? GalleryPreferences.fillTitle : GalleryPreferences.fitTitle
         compactMode.setAccessibilityLabel(compactMode.toolTip)
         compactMode.item(at: 1)?.state = fill ? .off : .on

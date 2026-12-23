@@ -52,7 +52,43 @@ import AppKit
         targets = controls
     }
 
+    private func mode(_ index: Int) -> ToolbarButton? {
+        comparison.subviews.compactMap { $0 as? GalleryModeSwitch }.first?.subviews
+            .flatMap(\.subviews).compactMap { $0 as? ToolbarButton }.first { $0.tag == index }
+    }
+
+    func exerciseModes(_ label: String) async {
+        guard let shared = comparison.subviews.compactMap({ $0 as? EpiczBeforeAfterView }).first,
+              let split = mode(1), let alternate = mode(2) else { check(false, "shared comparison controls"); return }
+        for _ in 0..<200 where !split.isEnabled { try? await Task.sleep(for: .milliseconds(10)) }
+        check(split.isEnabled, "verified pair supports split")
+        split.performClick(nil)
+        root.layoutSubtreeIfNeeded()
+        check(!shared.isHiddenOrHasHiddenAncestor && shared.viewState.fit, "split starts fitted")
+        for image in [shared.beforeView, shared.afterView] {
+            check(image.currentImage != nil && !image.imageFrame.isEmpty && image.bounds.insetBy(dx: -1, dy: -1).contains(image.imageFrame), "entire frame visible")
+        }
+        for (name, view) in targets where name.hasPrefix("name.") {
+            check(view.convert(view.bounds, to: comparison).minY >= shared.frame.maxY, "identity below photo")
+        }
+        shared.splitPosition = 0.3
+        saveScreenshot("split-" + label)
+        shared.beforeView.zoom(toFitMultiple: 2)
+        check(!shared.viewState.fit && shared.beforeView.viewState == shared.afterView.viewState, "synchronized zoom")
+        shared.beforeView.fit()
+        let id = comparison.activeID
+        alternate.performClick(nil)
+        comparison.togglePreview()
+        check(shared.visibleSide != nil && comparison.activeID != id && comparison.showsPair, "flash follows active photo")
+        comparison.togglePreview()
+        check(comparison.activeID == id && shared.splitPosition == 0.3, "flash restores photo and divider")
+        shared.splitPosition = 0.5
+        mode(0)?.performClick(nil)
+    }
+
     private func settle() async {
+        // These geometry probes specifically exercise the two independent panes.
+        mode(0)?.performClick(nil)
         root.layoutSubtreeIfNeeded()
         for _ in 0..<200 {
             if images.allSatisfy({ $0.currentImage != nil }) { break }
@@ -173,7 +209,10 @@ import AppKit
     func checkpoint(_ name: String, capture: Bool = false) {
         root.layoutSubtreeIfNeeded()
         sample(name, hitTest: true)
-        guard capture else { return }
+        if capture { saveScreenshot(name) }
+    }
+
+    private func saveScreenshot(_ name: String) {
         guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { check(false, "capturing \(name)"); return }
         root.cacheDisplay(in: root.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { check(false, "encoding \(name)"); return }

@@ -97,9 +97,20 @@ private final class CleanupPanel: NSWindow {
     private let batchHint = NSTextField(labelWithString: "")
     private var reviewButtons = [String: NSButton]()
     private let primary = CleanupActionButton()
-    private let back = NSButton()
-    private let previous = NSButton()
-    private let next = NSButton()
+    private func navigationIcon(_ symbol: String, _ key: String, _ action: Selector) -> (box: NSView, button: ToolbarButton) {
+        let title = cleanupText(key)
+        let pair = ToolbarButton.iconButton(target: self, symbol: symbol, tip: title, action: action,
+            size: NSSize(width: 28, height: 28), cornerRadius: 7, symbolSize: 14)
+        pair.1.setAccessibilityLabel(title)
+        return pair
+    }
+    private lazy var gridIcon = navigationIcon("square.grid.2x2", "back", #selector(leave))
+    private lazy var previousIcon = navigationIcon("chevron.backward", "previous", #selector(moveGroup(_:)))
+    private lazy var nextIcon = navigationIcon("chevron.forward", "next", #selector(moveGroup(_:)))
+    private var previous: NSButton { previousIcon.button }
+    private var next: NSButton { nextIcon.button }
+    private var previousTitle: String { section.groupsPhotos ? cleanupText("previous") : L10n.t("menu.prev", "上一项") }
+    private var nextTitle: String { section.groupsPhotos ? cleanupText("next") : L10n.t("menu.next", "下一项") }
     private let gallery = CleanupGridView(frame: .zero)
     private let comparison = CleanupComparisonView(frame: .zero)
     private let empty = NSTextField(wrappingLabelWithString: "")
@@ -178,22 +189,15 @@ private final class CleanupPanel: NSWindow {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build(_ root: NSView) {
-        func configure(_ button: NSButton, _ label: String, _ action: Selector, symbol: String? = nil) {
+        func configure(_ button: NSButton, _ label: String, _ action: Selector) {
             button.bezelStyle = .rounded
             button.title = label
             button.target = self
             button.action = action
             button.setAccessibilityLabel(label)
             button.toolTip = label
-            if let symbol {
-                button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-                button.imagePosition = .imageOnly
-            }
         }
-        configure(back, cleanupText("back"), #selector(leave), symbol: "square.grid.2x2")
-        configure(previous, cleanupText("previous"), #selector(moveGroup(_:)), symbol: "chevron.left")
-        configure(next, cleanupText("next"), #selector(moveGroup(_:)), symbol: "chevron.right")
-        back.toolTip = cleanupToolTip(back.title, shortcut: "Esc")
+        gridIcon.button.toolTip = cleanupToolTip(cleanupText("back"), shortcut: "Esc")
         configure(pause, cleanupText("pause"), #selector(togglePause))
         configure(primary, cleanupText("review"), #selector(primaryAction))
         primary.identifier = NSUserInterfaceItemIdentifier("cleanup.primary")
@@ -284,7 +288,7 @@ private final class CleanupPanel: NSWindow {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        let top = NSStackView(views: [back, sectionButton, scopeTitle, scope, previous, position, next, NSView(), pendingButton, pause, actions])
+        let top = NSStackView(views: [gridIcon.box, sectionButton, scopeTitle, scope, previousIcon.box, position, nextIcon.box, NSView(), pendingButton, pause, actions])
         for view in [status, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
@@ -456,10 +460,7 @@ private final class CleanupPanel: NSWindow {
         }
         let count = counts[.pending, default: 0]
         let pendingTitle = count > 0 ? L10n.f("cleanup.ui.pendingCount", "%d 张待删除", count) : cleanupText("pending")
-        let compact = width < 820 && pendingButton.image != nil
-        for button in [previous, next] {
-            button.imagePosition = compact && button.image != nil ? .imageOnly : .noImage
-        }
+        let compact = (focused != nil || width < 820) && pendingButton.image != nil
         pendingButton.imagePosition = compact ? .imageLeading : .noImage
         // Bordered buttons ignore contentTintColor. Keep the group action distinct
         // from the trash symbol for the selection, even in compact windows.
@@ -520,7 +521,7 @@ private final class CleanupPanel: NSWindow {
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
             let compact = "\(index + 1) / \(rows.count)"
             let title = section.groupsPhotos ? L10n.f("cleanup.ui.position", "第 %1$d / %2$d 组", index + 1, rows.count) : compact
-            position.stringValue = size.width < 820 ? compact : title
+            position.stringValue = compact
             position.toolTip = title
             position.setAccessibilityLabel(title)
         }
@@ -571,8 +572,8 @@ private final class CleanupPanel: NSWindow {
                 commands.append("⌫   " + cleanupText("unstage"))
             }
         } else {
-            if previous.isEnabled { commands.append("←   " + previous.title) }
-            if next.isEnabled { commands.append("→   " + next.title) }
+            if previous.isEnabled { commands.append("←   " + previousTitle) }
+            if next.isEnabled { commands.append("→   " + nextTitle) }
             if row.ids.count > 2 { commands.append("↑  ↓   " + L10n.t("cleanup.compare.candidate", "对比图") + " B") }
             for side in 0...1 where row.ids.count > 1 {
                 guard let id = comparison.photoID(side: side), availableActions(for: [id]).contains("keep") else { continue }
@@ -1577,7 +1578,7 @@ private final class CleanupPanel: NSWindow {
         updateReviewSummary()
         layoutNavigation()
         let idle = !checking && !mutation.isBusy && !refreshingLibrary && !waitingForWindowAccess
-        back.isEnabled = idle
+        gridIcon.button.isEnabled = idle
         let keys = actionKeys
         pendingButton.isEnabled = idle
         for case let button as CleanupSectionButton in sidebar.arrangedSubviews {
@@ -1597,13 +1598,11 @@ private final class CleanupPanel: NSWindow {
         if inGroup && comparison.isHidden { sizeFeedbackRow() }
         updateFeedbackRow()
         comparison.isHidden = !inGroup
-        for view in [back, previous, position, next] as [NSView] { view.isHidden = !inGroup }
+        for view in [gridIcon.box, previousIcon.box, position, nextIcon.box] as [NSView] { view.isHidden = !inGroup }
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
-            previous.title = section.groupsPhotos ? cleanupText("previous") : L10n.t("menu.prev", "上一项")
-            next.title = section.groupsPhotos ? cleanupText("next") : L10n.t("menu.next", "下一项")
-            for (button, key) in [(previous, "←"), (next, "→")] {
-                button.toolTip = cleanupToolTip(button.title, shortcut: key)
-                button.setAccessibilityLabel(button.title)
+            for (button, title, key) in [(previous, previousTitle, "←"), (next, nextTitle, "→")] {
+                button.toolTip = cleanupToolTip(title, shortcut: key)
+                button.setAccessibilityLabel(title)
             }
             previous.isEnabled = idle && index > 0
             next.isEnabled = idle && index + 1 < rows.count

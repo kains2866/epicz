@@ -740,6 +740,8 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.compare.unavailable" = "Bild nicht verfügbar";
 "cleanup.compare.detailRetry" = "Nur Vorschau. Details fehlen · Erneut laden";
 "cleanup.compare.crop" = "Ausschnitt im Referenzbild";
+"cleanup.compare.alternate" = "Bilder abwechselnd anzeigen";
+"cleanup.compare.unaligned" = "Ausrichtung unklar. Bilder nebeneinander oder abwechselnd anzeigen.";
 "menu.copyImage" = "Bild kopieren";
 "menu.copySelectedImages" = "Ausgewählte Bilder kopieren (%d)";
 "menu.pin" = "Fenster im Vordergrund halten";
