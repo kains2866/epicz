@@ -301,22 +301,25 @@ import CleanupCore
         }
     }
 
+    private static let maxConsecutiveChanges = 5
+
     private func libraryChanged() {
         guard eligibility() != nil, windows.isEmpty, !loading,
               runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
         if run != nil { retryChange() }
-        else if consecutiveChanges < 3 { schedule(after: debounce) }
+        else if consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
     }
 
     private func retryChange() {
         stopBackground()
-        if consecutiveChanges < 3 { consecutiveChanges += 1 }
-        guard consecutiveChanges < 3 else {
+        if consecutiveChanges < Self.maxConsecutiveChanges { consecutiveChanges += 1 }
+        guard consecutiveChanges < Self.maxConsecutiveChanges else {
             statusText = cleanupText("backgroundHistoryUnavailable")
             return
         }
         statusText = cleanupText("backgroundSyncing")
-        schedule(after: debounce)
+        let multiplier = 1 << max(0, consecutiveChanges - 1)
+        schedule(after: debounce * multiplier)
     }
 
     private func follow(_ scan: CleanupRun, history: CleanupHistory, sort: LibrarySortOrder) {
@@ -388,6 +391,13 @@ import CleanupCore
         }
         stopBackground()
         if requiresExclusiveIndex { discardSuspended() }
+        if managed {
+            consecutiveChanges = 0
+            if statusText == cleanupText("backgroundHistoryUnavailable") ||
+               statusText == cleanupText("backgroundLibraryChanged") {
+                statusText = nil
+            }
+        }
         await draining?.value
         guard windows[id] === session, !terminating, !Task.isCancelled else { return .busy }
         let saved = snapshot?.sort == sort && snapshot?.revision == CleanupStorage.indexRevision &&

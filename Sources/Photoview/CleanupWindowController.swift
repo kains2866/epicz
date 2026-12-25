@@ -939,9 +939,7 @@ private final class CleanupPanel: NSWindow {
 
     private var backgroundFailure: String? {
         guard showsBackgroundProgress, let status = registeredScanner?.statusText,
-              ["backgroundIndexUnavailable", "backgroundLibraryChanged", "backgroundHistoryUnavailable"].contains(where: {
-                  cleanupText($0) == status
-              }) else { return nil }
+              cleanupText("backgroundIndexUnavailable") == status else { return nil }
         return status
     }
 

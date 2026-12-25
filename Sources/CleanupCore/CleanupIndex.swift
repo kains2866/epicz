@@ -366,6 +366,7 @@ private final class CleanupIndexDatabase {
 
     init(_ root: URL) throws {
         db = try CleanupStorageFiles.index.openDatabase(in: root)
+        sqlite3_busy_timeout(db, 5_000)
         var mode: Int32 = 0
         try run("PRAGMA auto_vacuum") { mode = sqlite3_column_int($0, 0) }
         if mode != 2 {

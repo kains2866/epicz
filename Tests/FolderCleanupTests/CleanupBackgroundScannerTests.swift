@@ -247,6 +247,35 @@ import XCTest
         try await waitUntil("independent foreground scan completes") { window.run?.finished == true }
     }
 
+    func testOpeningManagedWindowRecoversAfterBackgroundHistoryUnavailable() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        for attempt in 1...5 {
+            try await waitUntil("stale load attempt \(attempt)") { library.loads.count == attempt }
+            let stale = FakeAssets(count: 1, modificationDate: Date(timeIntervalSince1970: 42))
+            stale.cleanupHistory = CleanupHistory(scope: "all:\(sort.key.rawValue):reverse",
+                libraryIdentifier: library.identifier, token: Data([UInt8(attempt)]),
+                changes: { _ in [] }, isCurrent: { false })
+            library.loads.last?.finish([], stale)
+        }
+        try await waitUntil("background stops after consecutive history changes") {
+            scanner.statusText == cleanupText("backgroundHistoryUnavailable") && scanner.run == nil
+        }
+
+        let current = assets(for: library)
+        let (parent, window) = makeWindow(.photos(library, current, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        window.present()
+        try await waitUntil("managed window starts and finishes fresh scan") {
+            window.run?.finished == true
+        }
+        XCTAssertFalse(window.stale)
+        XCTAssertEqual(window.run?.completed, 1)
+        XCTAssertTrue(window.run?.snapshotPersisted == true)
+    }
+
     private func makeScanner(_ library: Library,
                              enabled: @escaping @MainActor () -> Bool = { true },
                              providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,

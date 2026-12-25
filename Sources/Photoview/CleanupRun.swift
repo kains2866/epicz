@@ -467,15 +467,12 @@ import PhotoKitProtocolCore
     func readAsset(_ item: LibraryImageItem, respectPause: Bool = true, includeName: Bool = true) async -> (CleanupPhoto, String?)? {
         guard let provider = source.provider, accessible else { return nil }
         if respectPause, !(await ready()) { return nil }
-        let bucket = await provider.reviewCandidate(for: item)
+        let (bucket, name) = await provider.reviewMetadata(for: item, includeName: includeName)
         if respectPause, !(await ready()) { return nil }
         guard accessible, !Task.isCancelled else { return nil }
         let stamp = item.modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? UUID().uuidString
         let version = "\(stamp)/\(item.pixelSize)/\(item.hasAdjustments)/\(item.isLivePhoto)/\(bucket ?? "?")"
         let key = CleanupKey(id: (namespace ?? "session") + ":" + item.id, version: version)
-        let name: String? = includeName ? await withCheckedContinuation { continuation in
-            provider.analysisFilename(for: item) { continuation.resume(returning: $0) }
-        } : nil
         let photo = CleanupPhoto(key: key, file: nil, unit: nil, asset: item, name: name ?? item.id,
                                  pixels: item.pixelSize, date: item.captureDate)
         return (photo, bucket)
@@ -739,16 +736,60 @@ extension CleanupRun {
         }
         let removal = changes.count == changed.count && saved.canRemoveOnly(delta, prefix: prefix, count: assets.count)
         let positions = changes.isEmpty || removal ? [:] : assets.positions(of: Array(changes))
-        var dirty = Set(changes.map { prefix + $0 })
-        let remaining = saved.ids.filter { !dirty.contains($0) }
+        let touched = Set(changes.map { prefix + $0 })
+        let remaining = saved.ids.filter { !touched.contains($0) }
         guard remaining.count + positions.count == assets.count, Set(positions.values).count == positions.count,
               positions.allSatisfy({ (0..<assets.count).contains($0.key) && changes.contains($0.value) }) else { return nil }
         let before = await project(saved)
         guard await ready(), valid, historyCurrent, activeLease === lease else { return nil }
+        let nextIDs: [String]
+        if positions.isEmpty {
+            nextIDs = remaining
+        } else {
+            var unchanged = remaining.makeIterator()
+            nextIDs = (0..<assets.count).compactMap { i in positions[i].map { prefix + $0 } ?? unchanged.next() }
+        }
+        let sortedPositions = positions.keys.sorted()
+        // PhotoKit persistent change updates often fire for internal metadata (face/scene
+        // analysis, Memories, iCloud sync) that leaves every Cleanup-visible field untouched.
+        // Skip those no-op updates before fetching PHAssetResource or dirtying visual buckets.
+        // Pending digests and retryPair entries are still added to `dirty` below so originals
+        // and deferred pair verifications continue to retry without re-reading asset metadata.
+        var skippedUpdates = Set<String>()
+        var pendingItems: [(position: Int, raw: String, item: LibraryImageItem)]?
+        if delta.exactCategories, !sortedPositions.isEmpty {
+            var active = [(position: Int, raw: String, item: LibraryImageItem)]()
+            for (offset, position) in sortedPositions.enumerated() {
+                if offset.isMultiple(of: 128) {
+                    await Task.yield()
+                    guard await ready(), activeLease === lease else { return nil }
+                }
+                guard let raw = positions[position] else { return nil }
+                let item = assets.item(at: position)
+                let id = prefix + raw
+                let pureUpdate = item.id == raw && !delta.inserted.contains(raw) && !delta.deleted.contains(raw)
+                if pureUpdate {
+                    if item.isVideo, saved.videoIDs.contains(id) {
+                        skippedUpdates.insert(raw)
+                        continue
+                    }
+                    if !item.isVideo, let entry = saved.entries[id],
+                       entry.analyzed, entry.bucket != nil, entry.asset.modificationDate != nil,
+                       entry.asset == item {
+                        skippedUpdates.insert(raw)
+                        continue
+                    }
+                }
+                active.append((position, raw, item))
+            }
+            pendingItems = active
+        }
+        let effectiveChanges = skippedUpdates.isEmpty ? changes : changes.subtracting(skippedUpdates)
+        var dirty = Set(effectiveChanges.map { prefix + $0 })
         for (id, entry) in saved.entries where entry.retryPair { dirty.insert(id) }
         dirty.formUnion(before.needsDigest)
-        refreshedCount = changed.count
-        if dirty.isEmpty {
+        refreshedCount = skippedUpdates.isEmpty ? changed.count : changed.subtracting(skippedUpdates).count
+        if dirty.isEmpty && nextIDs == saved.ids {
             adopt(before, matches: saved.matches)
             return saved
         }
@@ -762,28 +803,33 @@ extension CleanupRun {
 #if DEBUG
         debugEvent?("snapshotPreview")
 #endif
-        reportSync(positions.isEmpty ? .syncPreparing : .syncChanges, 0, positions.count, preview: true)
+        let workCount = pendingItems?.count ?? sortedPositions.count
+        reportSync(workCount == 0 ? .syncPreparing : .syncChanges, 0, workCount, preview: true)
 
         var next = saved
-        if positions.isEmpty {
-            next.ids = remaining
-        } else {
-            var unchanged = remaining.makeIterator()
-            next.ids = (0..<assets.count).compactMap { i in positions[i].map { prefix + $0 } ?? unchanged.next() }
-        }
-        for raw in changes {
+        next.ids = nextIDs
+        for raw in effectiveChanges {
             next.entries.removeValue(forKey: prefix + raw)
             next.videoIDs.remove(prefix + raw)
         }
         // Feature prints are large. Flush bounded batches and read them back
         // by version only if a query actually needs the print.
-        for (offset, position) in positions.keys.sorted().enumerated() {
+        for offset in 0..<workCount {
             guard await ready(), activeLease === lease else { return nil }
-            let item = assets.item(at: position)
-            guard item.id == positions[position] else { return nil }
+            let item: LibraryImageItem
+            let expectedID: String
+            if let pendingItems {
+                (_, expectedID, item) = pendingItems[offset]
+            } else {
+                let position = sortedPositions[offset]
+                guard let raw = positions[position] else { return nil }
+                expectedID = raw
+                item = assets.item(at: position)
+            }
+            guard item.id == expectedID else { return nil }
             if item.isVideo {
                 next.videoIDs.insert(prefix + item.id)
-                reportSync(.syncChanges, offset + 1, positions.count)
+                reportSync(.syncChanges, offset + 1, workCount)
                 continue
             }
             guard await waitForBackgroundBudget(), await ready(), activeLease === lease,
@@ -797,7 +843,7 @@ extension CleanupRun {
                 pending.append(entry)
             }
             if pending.count >= 64 { saveCompleted(); await saving?.value }
-            reportSync(.syncChanges, offset + 1, positions.count)
+            reportSync(.syncChanges, offset + 1, workCount)
         }
         reportSync(.syncPreparing)
         saveCompleted()
@@ -853,7 +899,7 @@ extension CleanupRun {
         var pairs = Dictionary(grouping: next.matches, by: \.b)
         if !queries.isEmpty { reportSync(.syncVisual, 0, queries.count) }
         for (offset, query) in queries.enumerated() {
-            guard await ready(), activeLease === lease else { return false }
+            guard await waitForBackgroundBudget(), await ready(), activeLease === lease else { return false }
             let id = query.id
             pairs[id] = nil
             next.entries[id]?.retryPair = false
