@@ -193,11 +193,17 @@ final class EpiczBeforeAfterView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setImages(before: CGImage, after: CGImage, beforeLogicalSize: CGSize? = nil,
-                   afterLogicalSize: CGSize? = nil, resetToFit: Bool = true) {
-        let state = resetToFit ? Self.fitted : viewState
+                   afterLogicalSize: CGSize? = nil, resetToFit: Bool = true,
+                   initialViewState: ZoomableImageView.ViewState? = nil) {
+        let state = initialViewState ?? (resetToFit ? Self.fitted : viewState)
         isUpdatingViewport = true
-        beforeView.set(image: before, logicalSize: beforeLogicalSize, resetToFit: resetToFit, isNew: resetToFit)
-        afterView.set(image: after, logicalSize: afterLogicalSize, resetToFit: resetToFit, isNew: resetToFit)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        beforeView.set(image: before, logicalSize: beforeLogicalSize, resetToFit: state.fit, isNew: resetToFit,
+                       initialViewState: state.fit ? nil : state, manualFadeDuration: 0)
+        afterView.set(image: after, logicalSize: afterLogicalSize, resetToFit: state.fit, isNew: resetToFit,
+                      initialViewState: state.fit ? nil : state, manualFadeDuration: 0)
+        CATransaction.commit()
         isUpdatingViewport = false
         applyViewState(state)
     }
@@ -251,6 +257,8 @@ final class EpiczBeforeAfterView: NSView {
     override func layout() {
         super.layout()
         if beforeView.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             isUpdatingViewport = true
             beforeView.frame = bounds
             afterViewport.frame = bounds
@@ -259,6 +267,7 @@ final class EpiczBeforeAfterView: NSView {
             afterView.layoutSubtreeIfNeeded()
             isUpdatingViewport = false
             applyViewState(viewState)
+            CATransaction.commit()
         }
         updateReveal()
     }

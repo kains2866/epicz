@@ -40,10 +40,25 @@ public enum CleanupVisualVerification {
         }
     }
 
+    /// Fast aspect-ratio gate matching VisualRaster's 224-side quantization so
+    /// obviously incompatible pairs can fall back to parallel panes synchronously.
+    public static func canOverlaySizes(_ a: CGImage, _ b: CGImage) -> Bool {
+        func rasterSize(_ image: CGImage) -> (Int, Int)? {
+            let longest = max(image.width, image.height)
+            guard longest > 0 else { return nil }
+            let ratio = 224.0 / Double(longest)
+            let width = Int((Double(image.width) * ratio).rounded())
+            let height = Int((Double(image.height) * ratio).rounded())
+            return min(width, height) >= 16 ? (width, height) : nil
+        }
+        guard let left = rasterSize(a), let right = rasterSize(b) else { return false }
+        return left == right
+    }
+
     /// A wipe compares upright images as displayed. Never search for a rotation,
     /// reflection or crop that the renderer would not actually apply.
     public static func canOverlay(_ a: CGImage, _ b: CGImage) -> Bool {
-        guard let left = VisualRaster(a), let right = VisualRaster(b),
+        guard canOverlaySizes(a, b), let left = VisualRaster(a), let right = VisualRaster(b),
               left.w == right.w, left.h == right.h, textured(left), textured(right) else { return false }
         return check(left, View(image: right, orientation: 0), Model(x: 0, y: 0, scale: 1), true, false) != nil
     }

@@ -977,4 +977,120 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertTrue(images.allSatisfy { $0.currentImage == nil })
         XCTAssertTrue(view.subviews.allSatisfy(\.isHidden))
     }
+
+    @MainActor func testTopNavigationCapsulesMatchRegularControlHeight() {
+        _ = NSApplication.shared
+        let track = CleanupSectionTrack()
+        for (index, category) in CleanupSection.allCases.enumerated() where category.toReview {
+            let segment = CleanupSectionButton(section: category, symbol: "photo", index: index, style: .segment)
+            segment.update(current: index == 0, count: 12)
+            XCTAssertEqual(segment.intrinsicContentSize.height, 20)
+            track.stack.addArrangedSubview(segment)
+        }
+        let trailing = CleanupSectionButton(section: .pending, symbol: "trash", index: 5, style: .trailing)
+        trailing.update(current: true, count: 22)
+        trailing.frame = NSRect(origin: .zero, size: trailing.intrinsicContentSize)
+        trailing.layoutSubtreeIfNeeded()
+        for label in trailing.subviews.compactMap({ $0 as? NSTextField }) {
+            XCTAssertGreaterThanOrEqual(label.frame.width, ceil(label.intrinsicContentSize.width) + 2)
+        }
+        let regularButton = NSButton(title: "Pause", target: nil, action: nil)
+        regularButton.bezelStyle = .rounded
+        regularButton.controlSize = .regular
+        let regularHeight = regularButton.alignmentRect(forFrame: NSRect(origin: .zero, size: regularButton.fittingSize)).height
+        XCTAssertEqual(track.fittingSize.height, 24)
+        XCTAssertEqual(trailing.intrinsicContentSize.height, 24)
+        XCTAssertEqual(track.fittingSize.height, trailing.intrinsicContentSize.height)
+        XCTAssertEqual(track.fittingSize.height, regularHeight, accuracy: 2)
+    }
+
+    @MainActor func testSplitModeAvoidsParallelFlashDuringLoadAndDraftUpgrade() async throws {
+        _ = NSApplication.shared
+        let savedFade = ZoomableImageView.fadeTransition
+        ZoomableImageView.fadeTransition = true
+        defer { ZoomableImageView.fadeTransition = savedFade }
+
+        func texturedImage(width: Int, height: Int) throws -> CGImage {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            for stripe in 0..<64 {
+                let x = CGFloat(stripe) * CGFloat(width) / 64
+                let w = CGFloat(width) / 64
+                ctx.setFillColor(red: CGFloat((stripe * 37) % 256) / 255,
+                                 green: CGFloat((stripe * 89) % 256) / 255,
+                                 blue: CGFloat((stripe * 151) % 256) / 255, alpha: 1)
+                ctx.fill(CGRect(x: x, y: 0, width: w, height: CGFloat(height)))
+            }
+            return try XCTUnwrap(ctx.makeImage())
+        }
+
+        let draft = try texturedImage(width: 1536, height: 1152)
+        let full = try texturedImage(width: 2048, height: 1536)
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+        let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+        let shared = try XCTUnwrap(view.subviews.compactMap { $0 as? EpiczBeforeAfterView }.first)
+        let modes = try XCTUnwrap(view.subviews.compactMap { $0 as? GalleryModeSwitch }.first)
+        let modeButtons = modes.subviews.flatMap(\.subviews).compactMap { $0 as? ToolbarButton }.sorted { $0.tag < $1.tag }
+
+        var detailGates = [String: CheckedContinuation<CGImage?, Never>]()
+        var seededDrafts = Set<String>()
+        var items = [
+            CleanupComparisonItem(id: "a", title: "a.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048),
+            CleanupComparisonItem(id: "b", title: "b.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048),
+        ]
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        // Seed the preview buffer first so drafts arrive immediately while full-res waits on continuations.
+        view.upcoming = { ["a", "b"] }
+        let seed = CleanupComparisonItem(id: "seed", title: "seed.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048)
+        view.show([seed], selected: []) { id, pixels in
+            if pixels == 1536 {
+                seededDrafts.insert(id)
+                return draft
+            }
+            return full
+        }
+        try await waitUntil { seededDrafts == ["a", "b"] && panes[0].imageView.currentImage === full }
+        await Task.yield()
+
+        items[0].suggested = true
+        view.show(items, selected: []) { id, pixels in
+            if pixels == 1536 { return draft }
+            return await withCheckedContinuation { detailGates[id] = $0 }
+        }
+        defer { detailGates.values.forEach { $0.resume(returning: nil) }; view.clear() }
+
+        // While loading and verifying split alignment, parallel panes must stay hidden so they never flash.
+        XCTAssertTrue(panes.allSatisfy(\.isHidden))
+        XCTAssertEqual(modeButtons[1].accessibilityValue() as? Int, 1)
+
+        try await waitUntil { !shared.isHidden }
+        XCTAssertTrue(panes.allSatisfy(\.isHidden))
+        XCTAssertFalse(shared.beforeView.debugContentsAnimating || shared.afterView.debugContentsAnimating)
+        XCTAssertFalse(shared.frame.isEmpty)
+
+        shared.beforeView.zoom(toFitMultiple: 2)
+        let zoomed = shared.viewState
+        XCTAssertFalse(zoomed.fit)
+        XCTAssertFalse(panes[0].imageView.viewState.fit)
+
+        // Upgrading from draft to full-res must keep the split view mounted without flashing parallel panes or fading.
+        try await waitUntil { detailGates.count == 2 }
+        detailGates.removeValue(forKey: "a")?.resume(returning: full)
+        detailGates.removeValue(forKey: "b")?.resume(returning: full)
+        try await waitUntil { shared.beforeView.currentImage === full && shared.afterView.currentImage === full }
+        XCTAssertFalse(shared.isHidden)
+        XCTAssertTrue(panes.allSatisfy(\.isHidden))
+        XCTAssertEqual(shared.viewState.zoom, zoomed.zoom, accuracy: 0.01)
+        XCTAssertFalse(shared.beforeView.debugContentsAnimating || shared.afterView.debugContentsAnimating)
+
+        // Switching parallel -> split must not trigger a fade transition or leave shared with an empty frame.
+        modeButtons[0].performClick(nil)
+        XCTAssertTrue(shared.isHidden)
+        XCTAssertTrue(panes.allSatisfy { !$0.isHidden })
+        modeButtons[1].performClick(nil)
+        XCTAssertFalse(shared.isHidden)
+        XCTAssertFalse(shared.frame.isEmpty)
+        XCTAssertFalse(shared.beforeView.debugContentsAnimating || shared.afterView.debugContentsAnimating)
+    }
 }

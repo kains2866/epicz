@@ -225,7 +225,7 @@ final class CleanupSectionTrack: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 7
         Theme.paint(self, background: Theme.overlay(0.068))
         stack.orientation = .horizontal
         stack.alignment = .centerY
@@ -233,10 +233,10 @@ final class CleanupSectionTrack: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
     }
 
@@ -314,6 +314,9 @@ final class CleanupSectionButton: NSButton {
     private var tracking: NSTrackingArea?
     private let pending: Bool
 
+    private var cornerRadius: CGFloat { style == .segment ? 5 : 7 }
+    private var pillHeight: CGFloat { style == .segment ? 20 : 24 }
+
     init(section: CleanupSection, symbol: String, index: Int, style: Style = .segment) {
         pending = section == .pending
         self.style = style
@@ -325,7 +328,7 @@ final class CleanupSectionButton: NSButton {
         setButtonType(.momentaryPushIn)
         setAccessibilityRole(.radioButton)
         nameLabel.stringValue = section.title
-        nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
         nameLabel.usesSingleLineMode = true
         nameLabel.lineBreakMode = .byTruncatingTail
         countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -333,7 +336,7 @@ final class CleanupSectionButton: NSButton {
         countLabel.alignment = .center
         if style == .trailing {
             glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
             glyph.setAccessibilityElement(false)
             addSubview(glyph)
         }
@@ -343,7 +346,7 @@ final class CleanupSectionButton: NSButton {
         }
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        heightAnchor.constraint(equalToConstant: style == .segment ? 26 : 28).isActive = true
+        heightAnchor.constraint(equalToConstant: pillHeight).isActive = true
         identifier = NSUserInterfaceItemIdentifier("cleanup.section." + section.rawValue)
     }
 
@@ -352,11 +355,11 @@ final class CleanupSectionButton: NSButton {
     override var intrinsicContentSize: NSSize {
         let nameWidth = ceil(nameLabel.intrinsicContentSize.width) + 4
         let countWidth = ceil(countLabel.intrinsicContentSize.width) + 2
-        let iconWidth: CGFloat = style == .trailing ? 19 : 0
-        let horizontalPadding: CGFloat = style == .segment ? 18 : 16
-        let gap: CGFloat = countWidth > 0 ? 5 : 0
+        let iconWidth: CGFloat = style == .trailing ? 17 : 0
+        let horizontalPadding: CGFloat = 14
+        let gap: CGFloat = countWidth > 0 ? 4 : 0
         return NSSize(width: horizontalPadding + iconWidth + nameWidth + gap + countWidth,
-                      height: style == .segment ? 26 : 28)
+                      height: pillHeight)
     }
 
     override func updateTrackingAreas() {
@@ -414,7 +417,7 @@ final class CleanupSectionButton: NSButton {
     override var acceptsFirstResponder: Bool { isEnabled }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -427,7 +430,7 @@ final class CleanupSectionButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius: CGFloat = 7
+        let radius = cornerRadius
         let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         if pending && current {
             let tint = dangerColor()
@@ -451,33 +454,33 @@ final class CleanupSectionButton: NSButton {
     override func layout() {
         super.layout()
         let rtl = userInterfaceLayoutDirection == .rightToLeft
-        let padding: CGFloat = style == .segment ? 9 : 8
+        let padding: CGFloat = 7
         let nameSize = nameLabel.intrinsicContentSize
         let countSize = countLabel.intrinsicContentSize
         let countW = ceil(countSize.width) + 2, countH = ceil(countSize.height)
-        let iconSpace: CGFloat = style == .trailing ? 19 : 0
-        let maxNameW = max(0, bounds.width - padding * 2 - iconSpace - 5 - countW)
+        let iconSpace: CGFloat = style == .trailing ? 17 : 0
+        let maxNameW = max(0, bounds.width - padding * 2 - iconSpace - 4 - countW)
         let nameW = min(ceil(nameSize.width) + 4, maxNameW), nameH = ceil(nameSize.height)
         let nameY = floor((bounds.height - nameH) / 2)
         let countY = floor((bounds.height - countH) / 2)
         if style == .trailing {
-            let iconSize: CGFloat = 15
+            let iconSize: CGFloat = 14
             let iconY = floor((bounds.height - iconSize) / 2)
             if rtl {
                 glyph.frame = NSRect(x: bounds.width - padding - iconSize, y: iconY, width: iconSize, height: iconSize)
-                nameLabel.frame = NSRect(x: glyph.frame.minX - 4 - nameW, y: nameY, width: nameW, height: nameH)
-                countLabel.frame = NSRect(x: nameLabel.frame.minX - 5 - countW, y: countY, width: countW, height: countH)
+                nameLabel.frame = NSRect(x: glyph.frame.minX - 3 - nameW, y: nameY, width: nameW, height: nameH)
+                countLabel.frame = NSRect(x: nameLabel.frame.minX - 4 - countW, y: countY, width: countW, height: countH)
             } else {
                 glyph.frame = NSRect(x: padding, y: iconY, width: iconSize, height: iconSize)
-                nameLabel.frame = NSRect(x: glyph.frame.maxX + 4, y: nameY, width: nameW, height: nameH)
-                countLabel.frame = NSRect(x: nameLabel.frame.maxX + 5, y: countY, width: countW, height: countH)
+                nameLabel.frame = NSRect(x: glyph.frame.maxX + 3, y: nameY, width: nameW, height: nameH)
+                countLabel.frame = NSRect(x: nameLabel.frame.maxX + 4, y: countY, width: countW, height: countH)
             }
         } else if rtl {
             nameLabel.frame = NSRect(x: bounds.width - padding - nameW, y: nameY, width: nameW, height: nameH)
-            countLabel.frame = NSRect(x: nameLabel.frame.minX - 5 - countW, y: countY, width: countW, height: countH)
+            countLabel.frame = NSRect(x: nameLabel.frame.minX - 4 - countW, y: countY, width: countW, height: countH)
         } else {
             nameLabel.frame = NSRect(x: padding, y: nameY, width: nameW, height: nameH)
-            countLabel.frame = NSRect(x: nameLabel.frame.maxX + 5, y: countY, width: countW, height: countH)
+            countLabel.frame = NSRect(x: nameLabel.frame.maxX + 4, y: countY, width: countW, height: countH)
         }
     }
 }
