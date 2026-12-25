@@ -80,30 +80,36 @@ private final class GallerySliderCell: NSSliderCell {
 }
 
 final class GalleryModeSwitch: NSView {
+    private static let cellWidth: CGFloat = 28
+    private static let cellHeight: CGFloat = 20
+    private static let inset: CGFloat = 2
     private let marker = CALayer()
     private var buttons: [ToolbarButton] = []
-    override var intrinsicContentSize: NSSize { NSSize(width: 4 + 32 * CGFloat(buttons.count), height: 30) }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: Self.inset * 2 + Self.cellWidth * CGFloat(buttons.count),
+               height: Self.inset * 2 + Self.cellHeight)
+    }
 
     init(target: AnyObject, action: Selector, options: [(String, String)] = [
         ("rectangle.compress.vertical", GalleryPreferences.fitTitle), ("rectangle.expand.vertical", GalleryPreferences.fillTitle)
     ]) {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 9
-        marker.cornerRadius = 7
-        marker.frame = CGRect(x: 2, y: 2, width: 32, height: 26)
+        layer?.cornerRadius = 7
+        marker.cornerRadius = 5
+        marker.frame = CGRect(x: Self.inset, y: Self.inset, width: Self.cellWidth, height: Self.cellHeight)
         marker.actions = ["position": NSNull(), "backgroundColor": NSNull()]
         layer?.addSublayer(marker)
         for (index, (symbol, title)) in options.enumerated() {
             let (box, button) = ToolbarButton.iconButton(target: target,
                 symbol: symbol,
-                tip: title, action: action, size: marker.bounds.size, cornerRadius: 7, symbolSize: 13)
+                tip: title, action: action, size: marker.bounds.size, cornerRadius: 5, symbolSize: 12)
             button.tag = index
             button.setAccessibilityLabel(title)
             button.setAccessibilityRole(.radioButton)
             buttons.append(button)
             addSubview(box)
-            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CGFloat(2 + index * 32)).isActive = true
+            box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset + CGFloat(index) * Self.cellWidth).isActive = true
             box.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         }
         refreshColors()
@@ -138,7 +144,7 @@ final class GalleryModeSwitch: NSView {
         guard buttons.indices.contains(index) else { return nil }
         let start = marker.presentation()?.position ?? marker.position
         let column = userInterfaceLayoutDirection == .rightToLeft ? buttons.count - 1 - index : index
-        marker.position.x = CGFloat(18 + column * 32)
+        marker.position.x = Self.inset + Self.cellWidth / 2 + CGFloat(column) * Self.cellWidth
         if animated && !isHidden { GalleryMotion.animate(marker, key: "position", from: start, to: marker.position) }
         return buttons[index].image
     }
@@ -384,12 +390,13 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
             control.isBordered = false
             control.imagePosition = .imageOnly
             control.contentTintColor = .labelColor
+            control.layer?.cornerRadius = 6
             control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-                .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
             if control.image == nil { control.title = title }
             control.stripInternalSizeConstraints()
-            control.widthAnchor.constraint(equalToConstant: 28).isActive = true
-            control.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            control.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            control.heightAnchor.constraint(equalToConstant: 24).isActive = true
             control.target = self
             control.action = action
             control.toolTip = title

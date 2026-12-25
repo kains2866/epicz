@@ -390,7 +390,7 @@ final class CleanupComparisonView: NSView {
         zoom.alignment = .centerY
         func button(_ tag: Int, _ symbol: String, _ title: String) {
             let (box, button) = ToolbarButton.iconButton(target: self, symbol: symbol, tip: title,
-                action: #selector(changeZoom(_:)), size: .init(width: 28, height: 28), cornerRadius: 7, symbolSize: 14)
+                action: #selector(changeZoom(_:)), size: .init(width: 24, height: 24), cornerRadius: 6, symbolSize: 13)
             button.tag = tag
             button.setAccessibilityLabel(title)
             zoom.addArrangedSubview(box)
@@ -764,12 +764,12 @@ final class CleanupComparisonView: NSView {
         func place(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
             view.frame = CGRect(x: rtl ? width - x - w : x, y: y, width: max(0, w), height: max(0, h))
         }
-        let y: CGFloat = items.count < 3 || separateStrip ? 2 : 14
+        let y: CGFloat = items.count < 3 || separateStrip ? 4 : 16
         let zoomWidth = min(290, max(194, width * 0.36))
         let switchWidth = modes.intrinsicContentSize.width
         let centerModes = items.count == 2 && width >= zoomWidth * 2 + switchWidth + 16
-        place(modes, centerModes ? floor((width - switchWidth) / 2) : 0, y, switchWidth, 30)
-        place(zoom, width - zoomWidth, y, zoomWidth, 30)
+        place(modes, centerModes ? floor((width - switchWidth) / 2) : 0, y, switchWidth, 24)
+        place(zoom, width - zoomWidth, y, zoomWidth, 24)
         if items.count > 2 {
             let oldWidth = strip.view.bounds.width
             place(strip.view, separateStrip ? 0 : switchWidth + 8, separateStrip ? 32 : 0,

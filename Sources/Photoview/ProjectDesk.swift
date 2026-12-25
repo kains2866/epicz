@@ -33,10 +33,13 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         window.center()
         let content = window.contentView!
         let sidebar = ThemeCardView(background: Theme.sidebarSurface, border: nil, cornerRadius: 0)
+        let sidebarHeader = NSView()
+        let sidebarHeaderLine = ThemeHairline()
         let divider = ThemeHairline(horizontal: false)
         let footerLine = ThemeHairline()
         let heading = NSTextField(labelWithString: L10n.t("wb.projects", "项目"))
-        heading.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        heading.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        heading.textColor = .secondaryLabelColor
         let add = button("plus", L10n.t("wb.addFolder", "添加文件夹…"), #selector(addFolders))
         let editTitle = [L10n.t("wb.moveToGroup", "移至分组"), L10n.t("wb.color", "颜色"), L10n.t("wb.status", "状态")].joined(separator: " · ")
         actions = [button("pencil", editTitle, #selector(editProject)),
@@ -47,7 +50,8 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         let help = button("questionmark.circle", ContextHelp.title, #selector(AppDelegate.showContextHelp(_:)))
         help.target = NSApp.delegate
         help.toolTip = ContextHelp.desk.tooltip
-        let tools = NSStackView(views: [heading, add] + actions + [help])
+        let tools = NSStackView(views: [add] + actions + [help])
+        tools.alignment = .centerY
         tools.spacing = 2
         let column = NSTableColumn(identifier: .init("project"))
         column.resizingMask = .autoresizingMask
@@ -72,23 +76,35 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         summary.lineBreakMode = .byTruncatingTail
         let retry = button("arrow.clockwise", L10n.t("guide.refresh", "刷新进度"), #selector(refresh))
         for view in [sidebar, divider, browser] as [NSView] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
-        for view in [tools, scroll, footerLine, progress, summary, retry] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [tools, sidebarHeaderLine] as [NSView] { sidebarHeader.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [sidebarHeader, heading, scroll, footerLine, progress, summary, retry] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor), sidebar.widthAnchor.constraint(equalToConstant: 248),
             sidebar.topAnchor.constraint(equalTo: content.topAnchor), sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             divider.topAnchor.constraint(equalTo: content.topAnchor), divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            tools.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 42), tools.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
-            tools.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
+            sidebarHeader.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            sidebarHeader.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            sidebarHeader.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            sidebarHeader.heightAnchor.constraint(equalToConstant: DeskBrowser.headerHeight),
+            tools.leadingAnchor.constraint(greaterThanOrEqualTo: sidebarHeader.leadingAnchor, constant: 76),
+            tools.trailingAnchor.constraint(equalTo: sidebarHeader.trailingAnchor, constant: -10),
+            tools.centerYAnchor.constraint(equalTo: sidebarHeader.centerYAnchor),
+            sidebarHeaderLine.leadingAnchor.constraint(equalTo: sidebarHeader.leadingAnchor),
+            sidebarHeaderLine.trailingAnchor.constraint(equalTo: sidebarHeader.trailingAnchor),
+            sidebarHeaderLine.bottomAnchor.constraint(equalTo: sidebarHeader.bottomAnchor),
+            heading.topAnchor.constraint(equalTo: sidebarHeader.bottomAnchor, constant: 8),
+            heading.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
+            heading.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
             scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 8), scroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -6),
+            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4), scroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -6),
             footerLine.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), footerLine.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             footerLine.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -10),
             progress.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), progress.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             progress.topAnchor.constraint(equalTo: footerLine.topAnchor), progress.heightAnchor.constraint(equalToConstant: 2),
-            summary.leadingAnchor.constraint(equalTo: tools.leadingAnchor), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -4),
+            summary.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -4),
             summary.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -12),
-            retry.trailingAnchor.constraint(equalTo: tools.trailingAnchor), retry.centerYAnchor.constraint(equalTo: summary.centerYAnchor),
+            retry.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10), retry.centerYAnchor.constraint(equalTo: summary.centerYAnchor),
             browser.topAnchor.constraint(equalTo: content.topAnchor), browser.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             browser.leadingAnchor.constraint(equalTo: divider.trailingAnchor), browser.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         ])
@@ -101,6 +117,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.contentTintColor = .secondaryLabelColor
+        button.layer?.cornerRadius = 6
         button.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)?
             .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
         button.target = self
