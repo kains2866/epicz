@@ -54,6 +54,7 @@ import CleanupCore
     private var observingAvailability = false
     private var authorizing = false
     private var availabilityRetry: Task<Void, Never>?
+    private var changeRecovery: Task<Void, Never>?
     private var generation = UUID()
     private var reload: Task<Void, Never>?
     private var loading = false
@@ -70,6 +71,7 @@ import CleanupCore
     private var changingIndex = false
     private var terminating = false
     private let availabilityRetryDelay: Duration
+    private let changeRecoveryDelay: Duration
     private var pressureSource: DispatchSourceMemoryPressure?
     private(set) var isStarted = false
     private(set) var run: CleanupRun?
@@ -91,7 +93,8 @@ import CleanupCore
          retention: @escaping @MainActor () -> CleanupIndexRetention = { CleanupStorage.retention },
          sort: @escaping @MainActor () -> LibrarySortOrder = { CleanupBackgroundScanner.defaultSort() },
          debounce: Duration = .seconds(1),
-         availabilityRetryDelay: Duration = .seconds(1)) {
+         availabilityRetryDelay: Duration = .seconds(1),
+         changeRecoveryDelay: Duration = .seconds(60)) {
         let injectedProvider = provider
         self.providerFactory = providerFactory ?? { injectedProvider ?? SystemPhotoLibrarySource.backgroundCleanup() }
         self.index = index ?? CleanupStorage.index
@@ -100,6 +103,7 @@ import CleanupCore
         self.sort = sort
         self.debounce = debounce
         self.availabilityRetryDelay = availabilityRetryDelay
+        self.changeRecoveryDelay = changeRecoveryDelay
     }
 
     static func defaultSort(_ defaults: UserDefaults = .standard) -> LibrarySortOrder {
@@ -280,6 +284,8 @@ import CleanupCore
         await draining?.value
         guard token == generation, !Task.isCancelled, windows.isEmpty, !loading, run == nil,
               eligibility() == library, sort() == order else { return }
+        changeRecovery?.cancel()
+        changeRecovery = nil
         loading = true
         statusText = cleanupText("backgroundSyncing")
         provider.load(albumID: nil, sort: order) { [weak self] _, assets in
@@ -301,22 +307,39 @@ import CleanupCore
         }
     }
 
+    private static let maxConsecutiveChanges = 5
+
     private func libraryChanged() {
         guard eligibility() != nil, windows.isEmpty, !loading,
               runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
         if run != nil { retryChange() }
-        else if consecutiveChanges < 3 { schedule(after: debounce) }
+        else if consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
     }
 
     private func retryChange() {
         stopBackground()
-        if consecutiveChanges < 3 { consecutiveChanges += 1 }
-        guard consecutiveChanges < 3 else {
+        if consecutiveChanges < Self.maxConsecutiveChanges { consecutiveChanges += 1 }
+        guard consecutiveChanges < Self.maxConsecutiveChanges else {
             statusText = cleanupText("backgroundHistoryUnavailable")
+            scheduleChangeRecovery()
             return
         }
         statusText = cleanupText("backgroundSyncing")
-        schedule(after: debounce)
+        let multiplier = 1 << max(0, consecutiveChanges - 1)
+        schedule(after: debounce * multiplier)
+    }
+
+    private func scheduleChangeRecovery() {
+        changeRecovery?.cancel()
+        guard isStarted, !terminating, !changingIndex, enabled(), retention() != .disabled else { return }
+        changeRecovery = Task { [weak self] in
+            do { try await Task.sleep(for: self?.changeRecoveryDelay ?? .seconds(60)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.changeRecovery = nil
+            guard self.isStarted, !self.terminating, !self.changingIndex, self.windows.isEmpty else { return }
+            self.consecutiveChanges = 0
+            if self.run == nil, !self.loading, self.reload == nil { self.schedule(after: .zero) }
+        }
     }
 
     private func follow(_ scan: CleanupRun, history: CleanupHistory, sort: LibrarySortOrder) {
@@ -367,16 +390,17 @@ import CleanupCore
            windows.contains(where: { $0.key != id && $0.value.owner != nil }) {
             return .busy
         }
-        let managed = requiresExclusiveIndex && !full && sort == self.sort() &&
-            allPhotos?.isCurrent() == true && eligibility() == identifier
+        let sameLibrary = requiresExclusiveIndex && !full && sort == self.sort() &&
+            allPhotos != nil && eligibility() == identifier
+        let managed = sameLibrary && allPhotos?.isCurrent() == true
         // Keep an All Photos claim until the window closes, even if it later
         // changes to a narrower scope.
         let claimedLibrary = windows[id]?.library ?? identifier
-        let session = WindowSession(owner, library: claimedLibrary, sort: sort, managed: managed,
-                                    revision: CleanupStorage.indexRevision)
-        windows[id] = session
-        if managed, let scan = run, runSort == sort, runRevision == CleanupStorage.indexRevision,
+        if sameLibrary, let scan = run, runSort == sort, runRevision == CleanupStorage.indexRevision,
            scan.valid, scan.historyCurrent, scan.namespace == source.namespace, !scan.indexFailed {
+            let session = WindowSession(owner, library: claimedLibrary, sort: sort, managed: true,
+                                        revision: CleanupStorage.indexRevision)
+            windows[id] = session
             run = nil
             runHistory = nil
             runSort = nil
@@ -386,8 +410,18 @@ import CleanupCore
             session.run = scan
             return .managed(scan, snapshot: false)
         }
+        let session = WindowSession(owner, library: claimedLibrary, sort: sort, managed: managed,
+                                    revision: CleanupStorage.indexRevision)
+        windows[id] = session
         stopBackground()
         if requiresExclusiveIndex { discardSuspended() }
+        if managed {
+            consecutiveChanges = 0
+            if statusText == cleanupText("backgroundHistoryUnavailable") ||
+               statusText == cleanupText("backgroundLibraryChanged") {
+                statusText = nil
+            }
+        }
         await draining?.value
         guard windows[id] === session, !terminating, !Task.isCancelled else { return .busy }
         let saved = snapshot?.sort == sort && snapshot?.revision == CleanupStorage.indexRevision &&
@@ -440,6 +474,8 @@ import CleanupCore
         reload = nil
         availabilityRetry?.cancel()
         availabilityRetry = nil
+        changeRecovery?.cancel()
+        changeRecovery = nil
         loading = false
         releaseBackground(cancel: true)
     }

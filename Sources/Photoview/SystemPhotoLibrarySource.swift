@@ -229,6 +229,9 @@ struct CleanupDelta: Sendable {
     var inserted = Set<String>()
     var updated = Set<String>()
     var deleted = Set<String>()
+    /// True when inserted, updated, and deleted come from distinct change categories
+    /// (such as PhotoKit persistent changes) rather than an undifferentiated ID set.
+    var exactCategories = true
     var touched: Set<String> { inserted.union(updated).union(deleted) }
     var onlyDeletes: Bool { !deleted.isEmpty && inserted.isEmpty && updated.isEmpty }
 }
@@ -329,6 +332,7 @@ protocol SystemLibraryProviding: AnyObject {
     func filename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func analysisFilename(for item: LibraryImageItem, completion: @escaping (String?) -> Void)
     func reviewCandidate(for item: LibraryImageItem) async -> String?
+    @MainActor func reviewMetadata(for item: LibraryImageItem, includeName: Bool) async -> (candidate: String?, filename: String?)
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity?
     /// Changed IDs for incremental updates without removals. Nil requires immediate invalidation.
     func observe(_ changed: @escaping (Set<String>?) -> Void)
@@ -385,6 +389,14 @@ extension SystemLibraryProviding {
         filename(for: item, completion: completion)
     }
     func reviewCandidate(for item: LibraryImageItem) async -> String? { nil }
+    @MainActor func reviewMetadata(for item: LibraryImageItem, includeName: Bool) async -> (candidate: String?, filename: String?) {
+        let candidate = await reviewCandidate(for: item)
+        guard includeName, !Task.isCancelled else { return (candidate, nil) }
+        let filename: String? = await withCheckedContinuation { continuation in
+            analysisFilename(for: item) { continuation.resume(returning: $0) }
+        }
+        return (candidate, filename)
+    }
     func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { nil }
     var membershipProvider: SystemPhotoLibraryMembership? { nil }
     var hasLimitedAccess: Bool { false }
@@ -417,6 +429,7 @@ protocol PhotoKitAccess: AnyObject, Sendable {
     func collections(in folder: PHCollectionList?) -> PHFetchResult<PHCollection>
     func assets(in album: PHAssetCollection?, sortDescriptors: [NSSortDescriptor]) -> PHFetchResult<PHAsset>
     func originalFilename(for asset: PHAsset) -> String?
+    func reviewMetadata(for asset: PHAsset, includeName: Bool) -> (candidate: String?, filename: String?)
     func originalSize(for asset: PHAsset) -> CGSize?
     func asset(id: String) -> PHAsset?
     func assets(ids: [String]) -> PHFetchResult<PHAsset>
@@ -440,6 +453,19 @@ extension PhotoKitAccess {
     func registerAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {}
     func unregisterAvailabilityObserver(_ observer: PHPhotoLibraryAvailabilityObserver) {}
     func cleanupHistory(sort: LibrarySortOrder) -> CleanupHistory? { nil }
+    func reviewMetadata(for asset: PHAsset, includeName: Bool) -> (candidate: String?, filename: String?) {
+        let candidate: String?
+        if asset.mediaType == .image {
+            let resources = PHAssetResource.assetResources(for: asset).map {
+                "\($0.type.rawValue):\($0.uniformTypeIdentifier)"
+            }.sorted()
+            let dimensions = "\(asset.pixelWidth)x\(asset.pixelHeight):\(asset.mediaSubtypes.rawValue)"
+            candidate = resources.isEmpty ? nil : ([dimensions] + resources).joined(separator: "|")
+        } else {
+            candidate = nil
+        }
+        return (candidate, includeName ? originalFilename(for: asset) : nil)
+    }
     func photosIndexChanges(since checkpoint: Data?, libraryIdentifier: String) throws -> PhotoSearchIndex.PhotosChanges? { nil }
 }
 
@@ -449,7 +475,7 @@ extension CleanupHistory {
          changes: @escaping @Sendable (Data) async -> Set<String>?, isCurrent: @escaping @Sendable () -> Bool,
          dateSort: LibrarySortOrder? = nil) {
         self.init(scope: scope, libraryIdentifier: libraryIdentifier, token: token, delta: { checkpoint in
-            await changes(checkpoint).map { CleanupDelta(updated: $0) }
+            await changes(checkpoint).map { CleanupDelta(updated: $0, exactCategories: false) }
         }, isCurrent: isCurrent, dateSort: dateSort)
     }
 
@@ -663,6 +689,26 @@ private final class SystemPhotos: NSObject, PhotoKitAccess {
 
     func originalFilename(for asset: PHAsset) -> String? {
         LibraryPhotoFilename.original(for: asset)
+    }
+
+    func reviewMetadata(for asset: PHAsset, includeName: Bool) -> (candidate: String?, filename: String?) {
+        let resources = PHAssetResource.assetResources(for: asset)
+        let candidate: String?
+        if asset.mediaType == .image, !resources.isEmpty {
+            let descriptors = resources.map { "\($0.type.rawValue):\($0.uniformTypeIdentifier)" }.sorted()
+            let dimensions = "\(asset.pixelWidth)x\(asset.pixelHeight):\(asset.mediaSubtypes.rawValue)"
+            candidate = ([dimensions] + descriptors).joined(separator: "|")
+        } else {
+            candidate = nil
+        }
+        let filename: String?
+        if includeName {
+            let names = resources.map { ($0.type, LibraryPhotoFilename.original(for: $0)) }
+            filename = LibraryPhotoFilename.original(in: names, mediaType: asset.mediaType)
+        } else {
+            filename = nil
+        }
+        return (candidate, filename)
     }
 
     func request(_ asset: PHAsset, size: CGSize, options: PHImageRequestOptions,
@@ -1134,21 +1180,23 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
     /// Metadata only. The scanner can refine this bucket with a preview fingerprint
     /// before requesting any original bytes through reviewIdentity.
     func reviewCandidate(for item: LibraryImageItem) async -> String? {
-        guard !Task.isCancelled else { return nil }
-        let candidate: String? = await withCheckedContinuation { continuation in
+        await reviewMetadata(for: item, includeName: false).candidate
+    }
+
+    /// Reads both the exact-duplicate bucket descriptor and the original filename
+    /// in a single PhotoKit asset + resource lookup.
+    @MainActor func reviewMetadata(for item: LibraryImageItem, includeName: Bool) async -> (candidate: String?, filename: String?) {
+        guard !Task.isCancelled else { return (nil, nil) }
+        let metadata: (String?, String?) = await withCheckedContinuation { continuation in
             analysisQueue.addOperation { [access] in
-                guard let asset = currentAsset(for: item, using: access), asset.mediaType == .image else {
-                    continuation.resume(returning: nil)
+                guard let asset = currentAsset(for: item, using: access) else {
+                    continuation.resume(returning: (nil, nil))
                     return
                 }
-                let resources = PHAssetResource.assetResources(for: asset).map {
-                    "\($0.type.rawValue):\($0.uniformTypeIdentifier)"
-                }.sorted()
-                let dimensions = "\(asset.pixelWidth)x\(asset.pixelHeight):\(asset.mediaSubtypes.rawValue)"
-                continuation.resume(returning: resources.isEmpty ? nil : ([dimensions] + resources).joined(separator: "|"))
+                continuation.resume(returning: access.reviewMetadata(for: asset, includeName: includeName))
             }
         }
-        return Task.isCancelled ? nil : candidate
+        return Task.isCancelled ? (nil, nil) : metadata
     }
 
     /// Exact-duplicate identity for the read-only quality review. The whole
