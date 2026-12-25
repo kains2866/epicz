@@ -25,9 +25,10 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
     var contextMenu: ((String, Set<String>) -> NSMenu?)?
 
     private let scroll = NSScrollView()
-    private let flow = NSCollectionViewFlowLayout()
+    private let deck = CleanupDeckLayout()
     private let itemID = NSUserInterfaceItemIdentifier("CleanupPhoto")
     private let headerID = NSUserInterfaceItemIdentifier("CleanupGroup")
+    private let cardID = NSUserInterfaceItemIdentifier("CleanupGroupCard")
     private var groups: [CleanupGridGroup] = []
     private var flatItems: [IndexPath]?
     private var firstPaths: [String: IndexPath] = [:]
@@ -42,11 +43,7 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
         let grid = PhotoCollectionView()
         self.grid = grid
         super.init(frame: frame)
-        flow.itemSize = NSSize(width: 180, height: 212)
-        flow.minimumInteritemSpacing = 8
-        flow.minimumLineSpacing = 8
-        flow.sectionInset = NSEdgeInsets(top: 0, left: 12, bottom: 12, right: 12)
-        grid.collectionViewLayout = flow
+        grid.collectionViewLayout = deck
         grid.menuForItem = { [weak self] path in self?.menuForItem(at: path) }
         grid.isSelectable = true
         grid.allowsMultipleSelection = true
@@ -55,6 +52,8 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
         grid.register(PhotoCell.self, forItemWithIdentifier: itemID)
         grid.register(GroupHeading.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
                       withIdentifier: headerID)
+        grid.register(GroupCardBackground.self, forSupplementaryViewOfKind: CleanupDeckLayout.cardKind,
+                      withIdentifier: cardID)
         grid.dataSource = self
         grid.delegate = self
         let open = NSClickGestureRecognizer(target: self, action: #selector(doubleClick(_:)))
@@ -100,10 +99,11 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
             }
         }
         if let focused, firstPaths[focused] == nil { self.focused = nil }
-        flow.headerReferenceSize = flat ? .zero : NSSize(width: 1, height: 36)
+        deck.isFlat = flat
         grid.reloadData()
         restoreSelection(selected, previous: previous)
         restoreScroll(anchor)
+        updateCardFocus()
     }
 
     func clear() {
@@ -151,6 +151,7 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
         restoring = true
         defer { restoring = false }
         restoreSelection(ids, previous: selectedGroups())
+        updateCardFocus()
     }
 
     func focus(group: String) {
@@ -165,9 +166,18 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
         restoreSelection(Set(previous.keys), previous: previous)
         let path = grid.selectionIndexPaths.filter { contains($0) && entry(at: $0).group.id == group }.min() ?? first
         if let frame = grid.layoutAttributesForItem(at: path)?.frame {
-            grid.scrollToVisible(frame.insetBy(dx: 0, dy: -flow.headerReferenceSize.height))
+            grid.scrollToVisible(frame.insetBy(dx: 0, dy: -CleanupDeckLayout.headerHeight - 12))
         }
+        updateCardFocus()
         window?.makeFirstResponder(grid)
+    }
+
+    private func updateCardFocus() {
+        for view in grid.visibleSupplementaryViews(ofKind: CleanupDeckLayout.cardKind) {
+            if let card = view as? GroupCardBackground {
+                card.isFocusedGroup = !card.groupID.isEmpty && card.groupID == focused
+            }
+        }
     }
 
     private typealias Anchor = (group: String, photo: String, offset: CGFloat)
@@ -207,6 +217,7 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
     override func setFrameSize(_ newSize: NSSize) {
         let anchor = scrollAnchor()
         super.setFrameSize(newSize)
+        deck.invalidateLayout()
         restoreScroll(anchor)
     }
 
@@ -229,12 +240,21 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
 
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
                         at path: IndexPath) -> NSView {
+        if kind == CleanupDeckLayout.cardKind {
+            let card = grid.makeSupplementaryView(ofKind: kind, withIdentifier: cardID, for: path) as! GroupCardBackground
+            let group = groups[path.section]
+            card.groupID = group.id
+            card.isFocusedGroup = group.id == focused
+            return card
+        }
         let header = grid.makeSupplementaryView(ofKind: kind, withIdentifier: headerID, for: path) as! GroupHeading
         let group = groups[path.section]
         header.groupID = group.id
         header.label.stringValue = group.title
         header.setAccessibilityLabel(group.title)
         header.toolTip = group.title
+        header.showsCompare = group.items.count > 1
+        header.onCompare = { [weak self] id in self?.onOpen?(id, nil) }
         return header
     }
 
@@ -260,6 +280,7 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
         guard contains(path) else { return nil }
         let group = entry(at: path).group.id
         focused = group
+        updateCardFocus()
         let ids = Set(grid.selectionIndexPaths.filter(contains).map { entry(at: $0).photo.id })
         onSelection?(group, ids)
         return (group, ids)
@@ -312,6 +333,206 @@ final class CleanupGridView: NSView, NSCollectionViewDataSource, NSCollectionVie
     }
 }
 
+/// Responsive two-column pair card layout for grouped cleanup sections, and a
+/// clean headerless grid for flat sections (quality, kept, pending).
+private final class CleanupDeckLayout: NSCollectionViewLayout {
+    static let cardKind = NSCollectionView.SupplementaryElementKind("CleanupGroupCard")
+    static let headerHeight: CGFloat = 34
+
+    var isFlat = false { didSet { if isFlat != oldValue { invalidateLayout() } } }
+
+    private struct SectionLayout {
+        let cardFrame: NSRect
+        let headerFrame: NSRect
+        let itemFrames: [NSRect]
+    }
+
+    private var sections: [SectionLayout] = []
+    private var flatFrames: [NSRect] = []
+    private var contentSize: NSSize = .zero
+    private var lastWidth: CGFloat = 0
+
+    override var collectionViewContentSize: NSSize { contentSize }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        abs(newBounds.width - lastWidth) > 0.5
+    }
+
+    override func prepare() {
+        super.prepare()
+        sections.removeAll(keepingCapacity: true)
+        flatFrames.removeAll(keepingCapacity: true)
+        guard let cv = collectionView else { contentSize = .zero; return }
+        let totalWidth = max(240, cv.enclosingScrollView?.contentView.bounds.width ?? cv.bounds.width)
+        lastWidth = totalWidth
+        let outerX: CGFloat = 18
+        let outerY: CGFloat = 14
+        let available = max(200, totalWidth - outerX * 2)
+
+        if isFlat {
+            let count = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
+            guard count > 0 else { contentSize = NSSize(width: totalWidth, height: outerY * 2); return }
+            let gap: CGFloat = 10
+            let columns = max(1, Int((available + gap) / 196))
+            let itemW = floor((available - gap * CGFloat(columns - 1)) / CGFloat(columns))
+            let itemH: CGFloat = 224
+            flatFrames.reserveCapacity(count)
+            for index in 0..<count {
+                let col = index % columns
+                let row = index / columns
+                let x = outerX + CGFloat(col) * (itemW + gap)
+                let y = outerY + CGFloat(row) * (itemH + gap)
+                flatFrames.append(NSRect(x: x, y: y, width: itemW, height: itemH))
+            }
+            let rows = (count + columns - 1) / columns
+            let height = outerY * 2 + CGFloat(rows) * itemH + CGFloat(max(0, rows - 1)) * gap
+            contentSize = NSSize(width: totalWidth, height: height)
+            return
+        }
+
+        let sectionCount = cv.numberOfSections
+        guard sectionCount > 0 else { contentSize = NSSize(width: totalWidth, height: outerY * 2); return }
+        let deckGap: CGFloat = 14
+        let cardPad: CGFloat = 10
+        let itemGap: CGFloat = 8
+        let itemH: CGFloat = 224
+        let twoColumnPairs = available >= 760
+        let halfCardW = floor((available - deckGap) / 2)
+
+        sections.reserveCapacity(sectionCount)
+        var y = outerY
+        var col = 0
+        var rowHeight: CGFloat = 0
+
+        func flushRow() {
+            if col > 0 {
+                y += rowHeight + deckGap
+                col = 0
+                rowHeight = 0
+            }
+        }
+
+        for section in 0..<sectionCount {
+            let count = cv.numberOfItems(inSection: section)
+            let isPairCard = twoColumnPairs && count == 2
+            if !isPairCard { flushRow() }
+
+            let cardW = isPairCard ? halfCardW : available
+            let cardX = outerX + (isPairCard && col == 1 ? halfCardW + deckGap : 0)
+            let innerW = max(120, cardW - cardPad * 2)
+            let columns: Int
+            let itemW: CGFloat
+            if isPairCard {
+                columns = 2
+                itemW = floor((innerW - itemGap) / 2)
+            } else {
+                columns = max(1, Int((innerW + itemGap) / 196))
+                let natural = floor((innerW - itemGap * CGFloat(columns - 1)) / CGFloat(columns))
+                itemW = min(244, natural)
+            }
+            let rows = max(1, (count + columns - 1) / columns)
+            let itemsHeight = count == 0 ? 0 : CGFloat(rows) * itemH + CGFloat(max(0, rows - 1)) * itemGap
+            let headerRect = NSRect(x: cardX + cardPad, y: y + 8, width: innerW, height: Self.headerHeight)
+            let itemsTop = headerRect.maxY + 4
+            var frames = [NSRect]()
+            frames.reserveCapacity(count)
+            for item in 0..<count {
+                let c = item % columns
+                let r = item / columns
+                let ix = cardX + cardPad + CGFloat(c) * (itemW + itemGap)
+                let iy = itemsTop + CGFloat(r) * (itemH + itemGap)
+                frames.append(NSRect(x: ix, y: iy, width: itemW, height: itemH))
+            }
+            let cardH = (count == 0 ? headerRect.maxY : itemsTop + itemsHeight) - y + cardPad
+            let cardRect = NSRect(x: cardX, y: y, width: cardW, height: cardH)
+            sections.append(SectionLayout(cardFrame: cardRect, headerFrame: headerRect, itemFrames: frames))
+
+            if isPairCard {
+                rowHeight = max(rowHeight, cardH)
+                col += 1
+                if col == 2 { flushRow() }
+            } else {
+                y += cardH + deckGap
+            }
+        }
+        flushRow()
+        let finalHeight = max(outerY * 2, y - deckGap + outerY)
+        contentSize = NSSize(width: totalWidth, height: finalHeight)
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        var result = [NSCollectionViewLayoutAttributes]()
+        if isFlat {
+            for (index, frame) in flatFrames.enumerated() where frame.intersects(rect) {
+                let attrs = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: index, section: 0))
+                attrs.frame = frame
+                result.append(attrs)
+            }
+            return result
+        }
+        // Binary search to the first section whose card could intersect rect.minY.
+        var lo = 0, hi = sections.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sections[mid].cardFrame.maxY < rect.minY { lo = mid + 1 }
+            else { hi = mid }
+        }
+        let start = max(0, lo - 1) // Guard the left partner in a 2-column row.
+        for section in start..<sections.count {
+            let layout = sections[section]
+            if layout.cardFrame.minY > rect.maxY { break }
+            guard layout.cardFrame.intersects(rect) else { continue }
+            let sectionPath = IndexPath(item: 0, section: section)
+            let cardAttrs = NSCollectionViewLayoutAttributes(forSupplementaryViewOfKind: Self.cardKind, with: sectionPath)
+            cardAttrs.frame = layout.cardFrame
+            cardAttrs.zIndex = -1
+            result.append(cardAttrs)
+            if layout.headerFrame.intersects(rect) {
+                let headerAttrs = NSCollectionViewLayoutAttributes(
+                    forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader, with: sectionPath)
+                headerAttrs.frame = layout.headerFrame
+                result.append(headerAttrs)
+            }
+            for (item, frame) in layout.itemFrames.enumerated() where frame.intersects(rect) {
+                let itemAttrs = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: item, section: section))
+                itemAttrs.frame = frame
+                result.append(itemAttrs)
+            }
+        }
+        return result
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        if isFlat {
+            guard indexPath.section == 0, flatFrames.indices.contains(indexPath.item) else { return nil }
+            let attrs = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+            attrs.frame = flatFrames[indexPath.item]
+            return attrs
+        }
+        guard sections.indices.contains(indexPath.section),
+              sections[indexPath.section].itemFrames.indices.contains(indexPath.item) else { return nil }
+        let attrs = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+        attrs.frame = sections[indexPath.section].itemFrames[indexPath.item]
+        return attrs
+    }
+
+    override func layoutAttributesForSupplementaryView(ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+                                                       at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        guard !isFlat, sections.indices.contains(indexPath.section) else { return nil }
+        let attrs = NSCollectionViewLayoutAttributes(forSupplementaryViewOfKind: elementKind, with: indexPath)
+        if elementKind == Self.cardKind {
+            attrs.frame = sections[indexPath.section].cardFrame
+            attrs.zIndex = -1
+            return attrs
+        }
+        if elementKind == NSCollectionView.elementKindSectionHeader {
+            attrs.frame = sections[indexPath.section].headerFrame
+            return attrs
+        }
+        return nil
+    }
+}
+
 private final class PhotoCollectionView: NSCollectionView {
     var menuForItem: ((IndexPath) -> NSMenu?)?
 
@@ -321,29 +542,92 @@ private final class PhotoCollectionView: NSCollectionView {
     }
 }
 
+private final class GroupCardBackground: NSView, NSCollectionViewElement {
+    var groupID = ""
+    var isFocusedGroup = false { didSet { if isFocusedGroup != oldValue { repaint() } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.borderWidth = 1
+        repaint()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func repaint() {
+        Theme.paint(self,
+                    background: Theme.overlay(isFocusedGroup ? 0.055 : 0.032),
+                    border: isFocusedGroup ? Theme.overlay(0.28) : Theme.overlay(0.085))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
+}
+
 private final class GroupHeading: NSView, NSCollectionViewElement {
     var groupID = ""
+    var onCompare: ((String) -> Void)?
     let label = NSTextField(labelWithString: "")
+    private let compareButton = NSButton()
+    var showsCompare = true { didSet { compareButton.isHidden = !showsCompare; needsLayout = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
         addSubview(label)
+        compareButton.isBordered = false
+        compareButton.wantsLayer = true
+        compareButton.layer?.cornerRadius = 6
+        compareButton.title = cleanupText("review")
+        compareButton.font = .systemFont(ofSize: 11.5, weight: .medium)
+        compareButton.contentTintColor = .secondaryLabelColor
+        compareButton.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        compareButton.imagePosition = .imageLeading
+        compareButton.target = self
+        compareButton.action = #selector(openGroup)
+        compareButton.setAccessibilityElement(false)
+        addSubview(compareButton)
     }
+
+    @objc private func openGroup() { onCompare?(groupID) }
 
     override func layout() {
         super.layout()
-        label.frame = bounds.insetBy(dx: 12, dy: 8)
+        let rtl = userInterfaceLayoutDirection == .rightToLeft
+        let buttonWidth: CGFloat = showsCompare ? ceil(compareButton.intrinsicContentSize.width) + 14 : 0
+        let buttonHeight: CGFloat = 24
+        let labelHeight = ceil(label.intrinsicContentSize.height)
+        let labelY = floor((bounds.height - labelHeight) / 2)
+        if showsCompare {
+            let bx = rtl ? 2 : bounds.width - buttonWidth - 2
+            compareButton.frame = NSRect(x: bx, y: floor((bounds.height - buttonHeight) / 2), width: buttonWidth, height: buttonHeight)
+        }
+        let lx = rtl ? buttonWidth + 10 : 4
+        let lw = max(0, bounds.width - buttonWidth - 14)
+        label.frame = NSRect(x: lx, y: labelY, width: lw, height: labelHeight)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 private final class PhotoCellView: NSView {
+    var onLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         Theme.refresh(self)
@@ -353,28 +637,36 @@ private final class PhotoCellView: NSView {
 private final class PhotoCell: NSCollectionViewItem {
     var request = UUID()
     var photoID = ""
-    private let previewArea = NSRect(x: 6, y: 48, width: 168, height: 158)
+    private let matte = NSView()
     private let preview = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let badges = NSStackView()
-    private lazy var badgeWidth = badges.widthAnchor.constraint(lessThanOrEqualToConstant: previewArea.width - 8)
+    private var aspectRatio: NSSize?
+    private lazy var badgeWidth = badges.widthAnchor.constraint(lessThanOrEqualToConstant: 160)
+
+    private var previewArea: NSRect {
+        NSRect(x: 6, y: 46, width: max(40, view.bounds.width - 12), height: max(40, view.bounds.height - 52))
+    }
 
     override func loadView() {
-        view = PhotoCellView(frame: NSRect(x: 0, y: 0, width: 180, height: 212))
+        let cellView = PhotoCellView(frame: NSRect(x: 0, y: 0, width: 196, height: 224))
+        cellView.onLayout = { [weak self] in self?.layoutContents() }
+        view = cellView
         Theme.paint(view, border: .controlAccentColor)
-        view.layer?.cornerRadius = 8
-        preview.frame = previewArea
+        view.layer?.cornerRadius = 9
+        Theme.paint(matte, background: Theme.gray(dark: 0.065, light: 0.91))
+        matte.layer?.cornerRadius = 7
+        view.addSubview(matte)
         preview.imageScaling = .scaleProportionallyUpOrDown
         view.addSubview(preview)
-        name.frame = NSRect(x: 6, y: 24, width: 168, height: 18)
+        name.font = .systemFont(ofSize: 12, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
-        detail.frame = NSRect(x: 6, y: 6, width: 168, height: 16)
         detail.lineBreakMode = .byTruncatingTail
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         for label in [name, detail] {
-            label.alignment = .center
+            label.alignment = .left
             view.addSubview(label)
         }
         badges.orientation = .vertical
@@ -387,19 +679,27 @@ private final class PhotoCell: NSCollectionViewItem {
             badges.topAnchor.constraint(equalTo: preview.topAnchor, constant: 4),
             badgeWidth
         ])
+        layoutContents()
     }
 
-    func setPreview(_ image: CGImage?) {
-        guard let image else {
-            preview.image = nil
+    private func layoutContents() {
+        let area = previewArea
+        matte.frame = area
+        name.frame = NSRect(x: 8, y: 23, width: max(0, view.bounds.width - 16), height: 17)
+        detail.frame = NSRect(x: 8, y: 6, width: max(0, view.bounds.width - 16), height: 15)
+        if let aspectRatio {
+            preview.frame = AVMakeRect(aspectRatio: aspectRatio, insideRect: area)
+            updateBadges()
+        } else {
+            preview.frame = area
+        }
+    }
+
+    private func updateBadges() {
+        guard preview.image != nil, !badges.arrangedSubviews.isEmpty else {
             badges.isHidden = true
             return
         }
-        // Anchor the badges to the aspect-fitted image, excluding any letterboxing.
-        let size = NSSize(width: image.width, height: image.height)
-        preview.frame = AVMakeRect(aspectRatio: size, insideRect: previewArea)
-        preview.image = NSImage(cgImage: image, size: .zero)
-        guard !badges.arrangedSubviews.isEmpty else { return }
         let available = preview.frame.insetBy(dx: 4, dy: 4)
         // Keep the symbol on narrow portraits. The full status is always in the tooltip and AX label.
         for case let row as NSStackView in badges.arrangedSubviews where row.arrangedSubviews.count == 2 {
@@ -407,6 +707,20 @@ private final class PhotoCell: NSCollectionViewItem {
         }
         badgeWidth.constant = max(28, available.width)
         badges.isHidden = available.width < 28 || available.height < badges.fittingSize.height
+    }
+
+    func setPreview(_ image: CGImage?) {
+        guard let image else {
+            aspectRatio = nil
+            preview.image = nil
+            badges.isHidden = true
+            return
+        }
+        // Anchor the badges to the aspect-fitted image, excluding any letterboxing.
+        aspectRatio = NSSize(width: image.width, height: image.height)
+        preview.frame = AVMakeRect(aspectRatio: aspectRatio!, insideRect: previewArea)
+        preview.image = NSImage(cgImage: image, size: .zero)
+        updateBadges()
     }
 
     override var isSelected: Bool {
@@ -429,16 +743,16 @@ private final class PhotoCell: NSCollectionViewItem {
             let row = NSStackView()
             if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
                 let icon = NSImageView(image: image)
-                icon.contentTintColor = .white
+                icon.contentTintColor = symbol == "star.fill" ? NSColor(calibratedRed: 0.96, green: 0.77, blue: 0.32, alpha: 1) : .white
                 row.addArrangedSubview(icon)
             }
             row.addArrangedSubview(label)
             row.spacing = 4
-            row.edgeInsets = NSEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
+            row.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
             row.wantsLayer = true
-            row.layer?.cornerRadius = 4
-            row.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+            row.layer?.cornerRadius = 5
+            row.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.80).cgColor
             badges.addArrangedSubview(row)
         }
         if photo.staged { badge("trash", L10n.t("cleanup.ui.pending", "待删除")) }

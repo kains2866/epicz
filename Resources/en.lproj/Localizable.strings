@@ -245,6 +245,7 @@ Drop a folder or image to open";
 "cleanup.ui.warning" = "Deletes from Photos and synced devices. Recover in Recently Deleted in Photos.";
 "cleanup.ui.hardlink" = "Hard link";
 "cleanup.ui.progress" = "Originals verified %d · Videos skipped %d · Unavailable %d";
+"cleanup.ui.details" = "Details";
 "cleanup.ui.crop" = "Cropped";
 "cleanup.ui.color" = "Color adjusted";
 "cleanup.ui.transform" = "Transformed";

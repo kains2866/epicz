@@ -233,6 +233,7 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.warning" = "Le foto verranno eliminate da Foto e dai dispositivi sincronizzati. Puoi recuperarle in “Eliminati di recente” in Foto.";
 "cleanup.ui.hardlink" = "Collegamento fisico";
 "cleanup.ui.progress" = "Originali verificati %d · Video saltati %d · Non disponibili %d";
+"cleanup.ui.details" = "Dettagli";
 "cleanup.ui.crop" = "Ritagliata";
 "cleanup.ui.color" = "Colore regolato";
 "cleanup.ui.transform" = "Trasformata";

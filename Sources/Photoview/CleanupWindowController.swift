@@ -11,7 +11,7 @@ private final class CleanupBackground: NSView, NSMenuItemValidation {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        Theme.gray(dark: 0.095, light: 0.96).setFill()
         dirtyRect.fill()
     }
 }
@@ -61,11 +61,21 @@ private final class CleanupPanel: NSWindow {
     private let scope = NSPopUpButton()
     private let scopeTitle = NSTextField(labelWithString: "")
     private let sectionButton = NSPopUpButton()
-    private let sidebar = NSStackView()
+    private let sectionTrack = CleanupSectionTrack()
+    private let topDivider = NSView()
+    private var sectionButtons = [CleanupSectionButton]()
+    private var keptButton: CleanupSectionButton?
+    private var pendingTabButton: CleanupSectionButton?
+    private let statusStrip = CleanupStatusStrip()
+    private let statusDot = CleanupStatusDot()
+    private let detailsButton = NSButton()
+    private let detailsPopover = NSPopover()
+    private let detailsContent = CleanupDetailsPopover()
+    private var detailsRows = [(String, String)]()
     private let status = NSTextField(labelWithString: "")
     private let reviewSummary = NSTextField(labelWithString: "")
     let notice = NSTextField(labelWithString: "")
-    private let progress = NSProgressIndicator()
+    private let progress = CleanupProgressRail()
     private let indexHint = NSButton()
     private let feedbackRow = CleanupFeedbackRow()
     private lazy var feedbackHeight = feedbackRow.heightAnchor.constraint(equalToConstant: 0)
@@ -170,10 +180,13 @@ private final class CleanupPanel: NSWindow {
         self.initial = source
         self.onClose = onClose
         let window = CleanupPanel(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
-                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
         window.isReleasedWhenClosed = false
         window.title = L10n.t("cleanup.title", "清理模式")
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = Theme.gray(dark: 0.095, light: 0.96)
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.delegate = self
         window.contentView = CleanupBackground(frame: window.contentLayoutRect)
@@ -231,8 +244,8 @@ private final class CleanupPanel: NSWindow {
         feedbackBar.translatesAutoresizingMaskIntoConstraints = false
         feedbackRow.addSubview(feedbackBar)
         NSLayoutConstraint.activate([feedbackHeight,
-            feedbackBar.leadingAnchor.constraint(equalTo: feedbackRow.leadingAnchor),
-            feedbackBar.trailingAnchor.constraint(lessThanOrEqualTo: feedbackRow.trailingAnchor),
+            feedbackBar.leadingAnchor.constraint(equalTo: feedbackRow.leadingAnchor, constant: 18),
+            feedbackBar.trailingAnchor.constraint(lessThanOrEqualTo: feedbackRow.trailingAnchor, constant: -18),
             feedbackBar.centerYAnchor.constraint(equalTo: feedbackRow.centerYAnchor)])
         feedbackBar.visibilityChanged = { [weak self] in self?.updateFeedbackRow() }
         feedbackFonts = ([feedbackLabel, undoButton] as [NSControl]).map { control in
@@ -259,7 +272,7 @@ private final class CleanupPanel: NSWindow {
         scopeTitle.stringValue = scope.title
         scopeTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         scopeTitle.lineBreakMode = .byTruncatingMiddle
-        scopeTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        scopeTitle.setContentCompressionResistancePriority(.init(600), for: .horizontal)
         if initial.canExpand { scope.addItem(withTitle: cleanupText("library")) }
         scope.target = self
         scope.action = #selector(restart)
@@ -283,16 +296,71 @@ private final class CleanupPanel: NSWindow {
         reviewSummary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         reviewSummary.identifier = .init("cleanup.reviewSummary")
         status.identifier = .init("cleanup.scanProgress")
+        detailsButton.isBordered = false
+        detailsButton.wantsLayer = true
+        detailsButton.layer?.cornerRadius = 5
+        detailsButton.title = cleanupText("details")
+        detailsButton.font = .systemFont(ofSize: 11, weight: .medium)
+        detailsButton.contentTintColor = .secondaryLabelColor
+        detailsButton.target = self
+        detailsButton.action = #selector(toggleDetailsPopover(_:))
+        detailsButton.isHidden = true
+        detailsButton.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        detailsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: ceil(detailsButton.intrinsicContentSize.width) + 12).isActive = true
+        detailsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        detailsButton.setContentHuggingPriority(.required, for: .horizontal)
+        Theme.paint(detailsButton, background: Theme.overlay(0.07))
+        detailsPopover.behavior = .transient
+        detailsPopover.contentViewController = detailsContent
         notice.textColor = .secondaryLabelColor
         for label in [status, reviewSummary, notice, feedbackLabel] {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        let top = NSStackView(views: [gridIcon.box, sectionButton, scopeTitle, scope, previousIcon.box, position, nextIcon.box, NSView(), pendingButton, pause, actions])
-        for view in [status, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
+        let symbols = ["square.on.square", "photo.on.rectangle", "square.stack.3d.up", "eye", "heart", "trash"]
+        for (index, category) in CleanupSection.allCases.enumerated() {
+            let style: CleanupSectionButton.Style = category.toReview ? .segment : .trailing
+            let button = CleanupSectionButton(section: category, symbol: symbols[index], index: index, style: style)
+            button.target = self
+            button.action = #selector(chooseSection(_:))
+            if category == .pending {
+                button.identifier = pendingButton.identifier
+                pendingTabButton = button
+            } else if category == .kept {
+                keptButton = button
+            }
+            sectionButtons.append(button)
+            if category.toReview { sectionTrack.stack.addArrangedSubview(button) }
+        }
+        Theme.paint(topDivider, background: Theme.overlay(0.10))
+        topDivider.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            topDivider.widthAnchor.constraint(equalToConstant: 1),
+            topDivider.heightAnchor.constraint(equalToConstant: 15),
+        ])
+        let topLeadingSpacer = NSView()
+        let topTrailingSpacer = NSView()
+        topLeadingSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        topTrailingSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        var topViews: [NSView] = [gridIcon.box, sectionButton, scopeTitle, scope, previousIcon.box, position, nextIcon.box,
+                                  topLeadingSpacer, sectionTrack, topTrailingSpacer]
+        if let keptButton { topViews.append(keptButton) }
+        if let pendingTabButton { topViews.append(pendingTabButton) }
+        topViews += [topDivider, pendingButton, pause, actions]
+        let top = NSStackView(views: topViews)
+        top.alignment = .centerY
+        top.spacing = 6
+        top.edgeInsets = NSEdgeInsets(top: 8, left: 78, bottom: 8, right: 16)
+        top.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        for view in [statusDot, status, detailsButton, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
+        tools.alignment = .centerY
+        tools.spacing = 8
+        tools.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         tools.setClippingResistancePriority(.defaultHigh, for: .horizontal)
+        scanRow.alignment = .centerY
+        scanRow.spacing = 6
         notice.setContentCompressionResistancePriority(.init(410), for: .horizontal)
         reviewSummary.setContentCompressionResistancePriority(.init(320), for: .horizontal)
         status.setContentCompressionResistancePriority(.init(210), for: .horizontal)
@@ -303,6 +371,7 @@ private final class CleanupPanel: NSWindow {
         suggestedButton.setContentCompressionResistancePriority(.init(280), for: .horizontal)
         footer.distribution = .fill
         footerMinimum.isActive = true
+        footer.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         footer.setClippingResistancePriority(.defaultLow, for: .horizontal)
         selectionCount.lineBreakMode = .byTruncatingTail
         selectionCount.setContentCompressionResistancePriority(.init(200), for: .horizontal)
@@ -332,13 +401,20 @@ private final class CleanupPanel: NSWindow {
             footer.addArrangedSubview(button)
         }
         let body = NSView()
-        for content in [gallery, comparison] as [NSView] {
-            content.translatesAutoresizingMaskIntoConstraints = false
-            body.addSubview(content)
-            NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: body.trailingAnchor), content.topAnchor.constraint(equalTo: body.topAnchor),
-                content.bottomAnchor.constraint(equalTo: body.bottomAnchor)])
-        }
+        gallery.translatesAutoresizingMaskIntoConstraints = false
+        comparison.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(gallery)
+        body.addSubview(comparison)
+        NSLayoutConstraint.activate([
+            gallery.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            gallery.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+            gallery.topAnchor.constraint(equalTo: body.topAnchor),
+            gallery.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+            comparison.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
+            comparison.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
+            comparison.topAnchor.constraint(equalTo: body.topAnchor, constant: 8),
+            comparison.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+        ])
         empty.translatesAutoresizingMaskIntoConstraints = false
         empty.textColor = .secondaryLabelColor
         empty.alignment = .center
@@ -347,54 +423,44 @@ private final class CleanupPanel: NSWindow {
         empty.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         empty.centerXAnchor.constraint(equalTo: body.centerXAnchor).isActive = true
         empty.centerYAnchor.constraint(equalTo: body.centerYAnchor).isActive = true
-        sidebar.orientation = .vertical
-        sidebar.alignment = .leading
-        sidebar.spacing = 3
-        let symbols = ["square.on.square", "photo.on.rectangle", "square.stack.3d.up", "eye", "heart", "trash"]
-        for (index, category) in CleanupSection.allCases.enumerated() {
-            if category == .pending {
-                let separator = NSBox()
-                separator.boxType = .separator
-                if let previous = sidebar.arrangedSubviews.last { sidebar.setCustomSpacing(10, after: previous) }
-                sidebar.addArrangedSubview(separator)
-                separator.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
-                sidebar.setCustomSpacing(10, after: separator)
-            }
-            if category == .duplicate || category == .kept {
-                let label = NSTextField(labelWithString: cleanupText(category == .duplicate ? "toReview" : "processed"))
-                label.font = .systemFont(ofSize: 11, weight: .semibold)
-                label.textColor = .secondaryLabelColor
-                label.heightAnchor.constraint(equalToConstant: 21).isActive = true
-                sidebar.addArrangedSubview(label)
-            }
-            let button = CleanupSectionButton(section: category, symbol: symbols[index], index: index)
-            button.target = self
-            button.action = #selector(chooseSection(_:))
-            if category == .pending { button.identifier = pendingButton.identifier }
-            sidebar.addArrangedSubview(button)
-        }
-        let main = NSStackView(views: [sidebar, body])
-        main.alignment = .top
-        main.spacing = 16
-        main.setHuggingPriority(.init(1), for: .vertical)
-        body.heightAnchor.constraint(equalTo: main.heightAnchor).isActive = true
+        body.setContentHuggingPriority(.init(1), for: .vertical)
         scanRow.isHidden = true
-        let stack = NSStackView(views: [top, scanRow, tools, main, feedbackRow, footer])
+        let stripStack = NSStackView(views: [scanRow, tools])
+        stripStack.orientation = .vertical
+        stripStack.alignment = .leading
+        stripStack.spacing = 4
+        stripStack.edgeInsets = NSEdgeInsets(top: 5, left: 18, bottom: 6, right: 18)
+        stripStack.translatesAutoresizingMaskIntoConstraints = false
+        statusStrip.addSubview(stripStack)
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        statusStrip.addSubview(progress)
+        for v in stripStack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stripStack.widthAnchor, constant: -36).isActive = true }
+        NSLayoutConstraint.activate([
+            stripStack.leadingAnchor.constraint(equalTo: statusStrip.leadingAnchor),
+            stripStack.trailingAnchor.constraint(equalTo: statusStrip.trailingAnchor),
+            stripStack.topAnchor.constraint(equalTo: statusStrip.topAnchor),
+            stripStack.bottomAnchor.constraint(equalTo: statusStrip.bottomAnchor),
+            progress.leadingAnchor.constraint(equalTo: statusStrip.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: statusStrip.trailingAnchor),
+            progress.bottomAnchor.constraint(equalTo: statusStrip.bottomAnchor),
+            progress.heightAnchor.constraint(equalToConstant: 2),
+        ])
+        let stack = NSStackView(views: [top, statusStrip, body, feedbackRow, footer])
         stack.orientation = .vertical
         stack.distribution = .fill
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 0
+        stack.setCustomSpacing(6, after: body)
+        stack.setCustomSpacing(6, after: feedbackRow)
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
-        // Reserve the same gap above the gallery when the indicator disappears.
-        progress.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(progress)
-        NSLayoutConstraint.activate([progress.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
-            progress.trailingAnchor.constraint(equalTo: stack.trailingAnchor), progress.centerYAnchor.constraint(equalTo: tools.bottomAnchor, constant: 4)])
         for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)])
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: root.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+        ])
         gallery.onOpen = { [weak self] group, photo in self?.open(group, preferred: photo) }
         gallery.contextMenu = { [weak self] group, ids in
             guard let self, self.focused == nil, !self.refreshingLibrary else { return nil }
@@ -496,26 +562,51 @@ private final class CleanupPanel: NSWindow {
         batchHint.isHidden = batchHint.stringValue.isEmpty || needed + batchHint.intrinsicContentSize.width + hintSpacing > width
         footer.setCustomSpacing(batchHint.isHidden ? footer.spacing : hintSpacing, after: selectionCount)
     }
+    private func wideTopBarWidth() -> CGFloat {
+        let trackW = sectionButtons.filter { CleanupSection.allCases[$0.tag].toReview }
+            .reduce(CGFloat(6)) { $0 + $1.intrinsicContentSize.width + 2 }
+        let keptW = keptButton?.intrinsicContentSize.width ?? 0
+        let pendingW = pendingTabButton?.intrinsicContentSize.width ?? 0
+        let scopeW = min(140, max(84, ceil(initial.canExpand ? scope.intrinsicContentSize.width : scopeTitle.intrinsicContentSize.width)))
+        let pauseW = max(56, ceil(pause.intrinsicContentSize.width))
+        let actionsW = max(68, ceil(actions.intrinsicContentSize.width))
+        return 78 + scopeW + trackW + keptW + pendingW + pauseW + actionsW + 80
+    }
+
     private func layoutNavigation() {
         let size = window?.contentView?.bounds.size ?? .zero
-        sidebar.isHidden = focused != nil || size.width < 920 || size.height < 540
-        sectionButton.isHidden = !sidebar.isHidden
-        pendingButton.isHidden = !sidebar.isHidden || section == .pending
+        let neededWide = wideTopBarWidth()
+        let wideNav = focused == nil && size.width >= max(920, neededWide)
+        sectionTrack.isHidden = !wideNav
+        keptButton?.isHidden = !wideNav
+        pendingTabButton?.isHidden = !wideNav
+        topDivider.isHidden = !wideNav
+        sectionButton.isHidden = wideNav
+        pendingButton.isHidden = wideNav || section == .pending
         scopeTitle.isHidden = initial.canExpand || focused != nil
         scope.isHidden = !initial.canExpand || (focused != nil && size.width < 920)
         indexHint.isHidden = section == .pending || run?.source.provider == nil || run?.namespace == nil ||
             run?.indexDisabled != true || stale || !notice.stringValue.isEmpty
         // Grid actions and safety notices can otherwise squeeze the hit count
         // out of view. Keep the comparison height independent of status changes.
-        let separate = focused == nil && size.width < 1100
+        let separate = focused == nil && size.width < 920
         let destination = separate ? scanRow : tools
+        let statusCluster: [NSView] = [statusDot, status, detailsButton]
         if !destination.arrangedSubviews.contains(status) {
-            (separate ? tools : scanRow).removeArrangedSubview(status)
-            status.removeFromSuperview()
-            destination.insertArrangedSubview(status, at: 0)
+            let source = separate ? tools : scanRow
+            for view in statusCluster {
+                source.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            for (offset, view) in statusCluster.enumerated() {
+                destination.insertArrangedSubview(view, at: offset)
+            }
         }
-        scanRow.isHidden = !separate || status.stringValue.isEmpty
-        status.isHidden = status.stringValue.isEmpty
+        let hasStatus = !status.stringValue.isEmpty
+        scanRow.isHidden = !separate || !hasStatus
+        status.isHidden = !hasStatus
+        statusDot.isHidden = !hasStatus
+        detailsButton.isHidden = !hasStatus || detailsRows.isEmpty || deletionInProgress
         notice.toolTip = notice.stringValue.isEmpty ? nil : notice.stringValue
         reviewSummary.isHidden = stale || reviewSummary.stringValue.isEmpty || run?.stopped == true || run?.restoring == true
         if let focused, let index = rows.firstIndex(where: { $0.id == focused.id }) {
@@ -524,6 +615,15 @@ private final class CleanupPanel: NSWindow {
             position.stringValue = compact
             position.toolTip = title
             position.setAccessibilityLabel(title)
+        }
+    }
+
+    @objc private func toggleDetailsPopover(_ sender: NSButton) {
+        if detailsPopover.isShown {
+            detailsPopover.close()
+        } else if !detailsRows.isEmpty {
+            detailsContent.update(rows: detailsRows)
+            detailsPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
         }
     }
     @objc private func chooseSection(_ sender: NSButton) {
@@ -1093,16 +1193,12 @@ private final class CleanupPanel: NSWindow {
                     : cleanupText("pendingBlocked"))
             }
         }
-        let hasQueueStatus = !parts.isEmpty
         if scan.stopped && refreshingLibrary {
             parts.append(showsBackgroundProgress ? cleanupText("backgroundSyncing") :
                 L10n.f("cleanup.scanning", "正在检查 %d / %d", count, scan.total))
         } else if let sync {
             if scan.paused { parts.append(cleanupText("paused")) }
             parts.append(sync.text)
-            if !scan.paused, let changes = scan.refreshedCount, changes > 0 {
-                parts.append(L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes))
-            }
         } else if scan.stopped || (scan.paused && !scan.finished) {
             parts.append(cleanupText(scan.stopped ? "stopped" : "paused") + " \(count) / \(scan.total)")
         } else if showsBackgroundProgress, scan.finished, scan.refreshedCount == 0,
@@ -1132,14 +1228,31 @@ private final class CleanupPanel: NSWindow {
         let restored = max(0, scan.restored - resumedCounts.restored)
         let analyzed = max(0, scan.analyzed - resumedCounts.analyzed)
         if reused > 0 { parts.append(L10n.f("cleanup.ui.reused", "已复用 %d 张", reused)) }
-        if restored > 0 { parts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
         if resumedCounts.completed > 0 { parts.append(L10n.f("cleanup.ui.resumed", "从第 %d 张续扫", resumedCounts.completed)) }
-        if analyzed > 0 { parts.append(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed)) }
-        parts.append(L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable))
-        let details = parts.joined(separator: " · ")
-        status.stringValue = hasQueueStatus ? parts.dropLast().joined(separator: " · ") : details
-        status.toolTip = details + "\n" + cleanupText("unverified") + " \(count - scan.verified)"
+        let metrics = L10n.f("cleanup.ui.progress", "已核对原件 %d · 跳过视频 %d · 不可用 %d", scan.verified, scan.session.skippedVideos, scan.unavailable)
+        var detailParts = parts
+        if sync != nil, let changes = scan.refreshedCount, changes > 0 {
+            detailParts.append(L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes))
+        }
+        if restored > 0 { detailParts.append(L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored)) }
+        if analyzed > 0 { detailParts.append(L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed)) }
+        detailParts.append(metrics)
+        let summaryText = parts.joined(separator: " · ")
+        status.stringValue = summaryText
+        status.toolTip = detailParts.joined(separator: " · ") + "\n" + cleanupText("unverified") + " \(count - scan.verified)"
         status.setAccessibilityHelp(status.toolTip)
+        statusDot.state = scan.finished ? .done : (scan.paused || scan.stopped ? .paused : .active)
+        var telemetry: [(String, String)] = []
+        if let changes = scan.refreshedCount, changes > 0 {
+            telemetry.append((L10n.f("cleanup.ui.backgroundSyncingCount", "正在同步 %d 项变更", changes), ""))
+        }
+        if restored > 0 { telemetry.append((L10n.f("cleanup.ui.restored", "已从快照恢复 %d 张", restored), "")) }
+        if reused > 0 { telemetry.append((L10n.f("cleanup.ui.reused", "已复用 %d 张", reused), "")) }
+        if analyzed > 0 { telemetry.append((L10n.f("cleanup.ui.analyzed", "新分析 %d 张", analyzed), "")) }
+        for chunk in metrics.components(separatedBy: " · ") where !chunk.isEmpty { telemetry.append((chunk, "")) }
+        telemetry.append((cleanupText("unverified"), "\(max(0, count - scan.verified))"))
+        detailsRows = telemetry
+        if detailsPopover.isShown { detailsContent.update(rows: telemetry) }
         if scan.indexFailed && !stale && notice.stringValue.isEmpty { notice.stringValue = L10n.t("set.cleanupIndex.failed", "") }
         scope.selectedItem?.title = "\(scan.source.title) (\(scan.total))"
         scopeTitle.stringValue = scope.title
@@ -1581,7 +1694,7 @@ private final class CleanupPanel: NSWindow {
         gridIcon.button.isEnabled = idle
         let keys = actionKeys
         pendingButton.isEnabled = idle
-        for case let button as CleanupSectionButton in sidebar.arrangedSubviews {
+        for button in sectionButtons {
             let category = CleanupSection.allCases[button.tag]
             let total = counts[category, default: 0]
             let awaiting = total == 0 && category.toReview && (run?.finished != true || stale)
@@ -1669,6 +1782,8 @@ private final class CleanupPanel: NSWindow {
         otherChecks.removeAll()
         selectionBeforeSync = nil
         comparisonBeforeSync = nil
+        detailsPopover.close()
+        detailsRows.removeAll()
         clearFeedback()
         generation = UUID()
         stopLoader()
@@ -1729,6 +1844,8 @@ private final class CleanupPanel: NSWindow {
             window.saveFrame(usingName: UtilityWindowFrame.cleanup.name)
             _ = window.setFrameAutosaveName("")
         }
+        detailsPopover.close()
+        detailsRows.removeAll()
         clearFeedback()
         generation = UUID()
         stopLoader()

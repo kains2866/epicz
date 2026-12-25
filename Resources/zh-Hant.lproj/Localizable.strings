@@ -233,6 +233,7 @@ Return  重新命名目前圖片
 "cleanup.ui.warning" = "將從「照片」和同步裝置刪除。可在「照片」的「最近刪除」中復原。";
 "cleanup.ui.hardlink" = "硬式連結";
 "cleanup.ui.progress" = "已核對原始檔 %d · 略過影片 %d · 無法使用 %d";
+"cleanup.ui.details" = "詳細資訊";
 "cleanup.ui.crop" = "已裁切";
 "cleanup.ui.color" = "已調色";
 "cleanup.ui.transform" = "已變形";

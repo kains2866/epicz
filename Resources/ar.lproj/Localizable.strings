@@ -233,6 +233,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.warning" = "تُحذف الصور من تطبيق «الصور» والأجهزة المتزامنة. يمكنك استعادتها من «المحذوفة مؤخرًا» في «الصور».";
 "cleanup.ui.hardlink" = "رابط ثابت";
 "cleanup.ui.progress" = "تم التحقق من الأصول %d · فيديوهات تم تخطيها %d · غير متاح %d";
+"cleanup.ui.details" = "التفاصيل";
 "cleanup.ui.crop" = "مقتصة";
 "cleanup.ui.color" = "تم ضبط الألوان";
 "cleanup.ui.transform" = "تم تحويلها";
