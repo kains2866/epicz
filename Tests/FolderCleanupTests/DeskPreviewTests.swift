@@ -59,5 +59,28 @@ final class DeskPreviewTests: XCTestCase {
         XCTAssertNotNil(preview.panes.last?.imageView.currentImage)
         XCTAssertNil(preview.panes.first?.imageView.currentImage)
     }
+
+    @MainActor func testGalleryModeSwitchAndDeskHeaderMatchUnified24ptScale() throws {
+        _ = NSApplication.shared
+        let switcher = GalleryModeSwitch(target: self, action: #selector(noop), options: [
+            ("rectangle.split.2x1", "Parallel"),
+            ("rectangle.lefthalf.filled", "Split"),
+            ("arrow.left.arrow.right", "Alternate"),
+        ])
+        XCTAssertEqual(switcher.intrinsicContentSize.height, 24)
+
+        let browser = DeskBrowser(frame: NSRect(x: 0, y: 0, width: 900, height: 620))
+        browser.layoutSubtreeIfNeeded()
+        let seg = try XCTUnwrap(browser.subviews.compactMap { $0 as? NSSegmentedControl }.first)
+        let openButton = try XCTUnwrap(browser.subviews.compactMap { $0 as? NSButton }.first)
+        let hairline = try XCTUnwrap(browser.subviews.compactMap { $0 as? ThemeHairline }.first)
+        XCTAssertEqual(hairline.frame.minY, browser.bounds.height - DeskBrowser.headerHeight)
+        XCTAssertEqual(DeskBrowser.headerHeight, 40)
+        XCTAssertEqual(seg.frame.height, 24)
+        XCTAssertEqual(openButton.frame.height, 24)
+        XCTAssertEqual(seg.frame.midY, openButton.frame.midY, accuracy: 0.5)
+    }
+
+    @objc private func noop() {}
 }
 #endif

@@ -43,6 +43,7 @@ private final class DeskTile: NSCollectionViewItem {
 }
 
 final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    static let headerHeight: CGFloat = 40
     enum Mode: Int, CaseIterable { case grid, gridPreview, filmstrip, single, compare }
     private let modes = NSSegmentedControl()
     private let headerLine = ThemeHairline()
@@ -83,7 +84,7 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
             let title = titles[item.rawValue]
             modes.setImage(NSImage(systemSymbolName: symbols[item.rawValue], accessibilityDescription: title), forSegment: item.rawValue)
             modes.setToolTip(title, forSegment: item.rawValue)
-            modes.setWidth(40, forSegment: item.rawValue)
+            modes.setWidth(38, forSegment: item.rawValue)
         }
         modes.target = self
         modes.action = #selector(selectDeskMode)
@@ -121,11 +122,18 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        modes.frame = NSRect(x: 16, y: h - 39, width: 224, height: 30)
-        open.frame = NSRect(x: w - 168, y: h - 39, width: 152, height: 30)
-        headerLine.frame = NSRect(x: 0, y: h - 48, width: w, height: 1)
+        let header = Self.headerHeight
+        let modesSize = modes.fittingSize
+        let modesHeight = max(24, ceil(modesSize.height))
+        let modesWidth = max(196, ceil(modesSize.width))
+        let openSize = open.fittingSize
+        let openHeight = max(24, ceil(openSize.height))
+        let openWidth = max(88, ceil(openSize.width))
+        modes.frame = NSRect(x: 16, y: floor(h - header + (header - modesHeight) / 2), width: modesWidth, height: modesHeight)
+        open.frame = NSRect(x: w - 16 - openWidth, y: floor(h - header + (header - openHeight) / 2), width: openWidth, height: openHeight)
+        headerLine.frame = NSRect(x: 0, y: h - header, width: w, height: 1)
         counts.frame = NSRect(x: 12, y: 8, width: max(0, w - 24), height: 20)
-        let area = NSRect(x: 12, y: 34, width: max(0, w - 24), height: max(0, h - 90))
+        let area = NSRect(x: 12, y: 34, width: max(0, w - 24), height: max(0, h - header - 42))
         notice.frame = NSRect(x: 28, y: area.midY - 50, width: max(0, area.width - 40), height: 100)
         switch mode {
         case .grid: scroll.frame = area
