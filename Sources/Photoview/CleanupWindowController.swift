@@ -11,7 +11,7 @@ private final class CleanupBackground: NSView, NSMenuItemValidation {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.gray(dark: 0.095, light: 0.96).setFill()
+        Theme.windowSurface.setFill()
         dirtyRect.fill()
     }
 }
@@ -184,9 +184,7 @@ private final class CleanupPanel: NSWindow {
         super.init(window: window)
         window.isReleasedWhenClosed = false
         window.title = L10n.t("cleanup.title", "清理模式")
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.backgroundColor = Theme.gray(dark: 0.095, light: 0.96)
+        Theme.styleWindow(window)
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.delegate = self
         window.contentView = CleanupBackground(frame: window.contentLayoutRect)

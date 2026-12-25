@@ -45,6 +45,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 470),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = L10n.t("feedback.title", "反馈建议")
+        Theme.styleWindow(window)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         build()
@@ -66,18 +67,30 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
     private func build() {
         guard let content = window?.contentView else { return }
 
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
         let title = NSTextField(labelWithString: L10n.t("feedback.title", "反馈建议"))
-        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = .labelColor
+        title.translatesAutoresizingMaskIntoConstraints = false
+        let headerLine = ThemeHairline()
+        headerBar.addSubview(title)
+        headerBar.addSubview(headerLine)
 
         // 多行输入框：NSTextView 没有占位文字，叠一个标签，有内容时藏起来
+        let editorCard = ThemeCardView(background: Theme.overlay(0.045), border: Theme.hairline, cornerRadius: 10)
+        editorCard.translatesAutoresizingMaskIntoConstraints = false
         let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.borderType = .bezelBorder
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
         textView.isRichText = false
+        textView.drawsBackground = false
         textView.allowsUndo = true
         textView.font = .systemFont(ofSize: 13)
-        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.textContainerInset = NSSize(width: 8, height: 10)
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isVerticallyResizable = true
@@ -85,6 +98,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = self
         scroll.documentView = textView
+        editorCard.addSubview(scroll)
         placeholder.stringValue = L10n.t("feedback.placeholder", "比如：哪里不好用、希望加什么功能、遇到了什么问题")
         placeholder.font = .systemFont(ofSize: 13)
         placeholder.textColor = .placeholderTextColor
@@ -92,7 +106,13 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         placeholder.sizeToFit()
         placeholder.frame.origin = NSPoint(x: textView.textContainerInset.width + 3, y: textView.textContainerInset.height)
         textView.addSubview(placeholder)
-        scroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        NSLayoutConstraint.activate([
+            editorCard.heightAnchor.constraint(equalToConstant: 196),
+            scroll.leadingAnchor.constraint(equalTo: editorCard.leadingAnchor, constant: 2),
+            scroll.trailingAnchor.constraint(equalTo: editorCard.trailingAnchor, constant: -2),
+            scroll.topAnchor.constraint(equalTo: editorCard.topAnchor, constant: 2),
+            scroll.bottomAnchor.constraint(equalTo: editorCard.bottomAnchor, constant: -2),
+        ])
 
         contactField.placeholderString = L10n.t("feedback.contactPlaceholder", "邮箱（选填）")
         contactField.font = .systemFont(ofSize: 13)
@@ -133,24 +153,50 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         let buttons = NSStackView(views: [copyButton, spacer, cancelButton, sendButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [title, scroll, contactField, privacy, statusRow, buttons])
+        let stack = NSStackView(views: [editorCard, contactField, privacy, statusRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.setCustomSpacing(4, after: title)
-        stack.setCustomSpacing(12, after: scroll)
+        stack.setCustomSpacing(12, after: editorCard)
         stack.setCustomSpacing(4, after: contactField)
-        stack.edgeInsets = NSEdgeInsets(top: 22, left: 24, bottom: 20, right: 24)
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 22, bottom: 16, right: 22)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let footerBar = ThemeCardView(background: Theme.cardSurface, border: nil, cornerRadius: 0)
+        footerBar.translatesAutoresizingMaskIntoConstraints = false
+        let footerLine = ThemeHairline()
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        footerBar.addSubview(footerLine)
+        footerBar.addSubview(buttons)
+        content.addSubview(headerBar)
         content.addSubview(stack)
+        content.addSubview(footerBar)
         NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: content.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            title.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            title.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: footerBar.topAnchor),
+            footerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footerBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            footerLine.topAnchor.constraint(equalTo: footerBar.topAnchor),
+            footerLine.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor),
+            footerLine.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor),
+            buttons.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 22),
+            buttons.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -22),
+            buttons.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 10),
+            buttons.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -12),
         ])
-        for v in [scroll, contactField, privacy, statusRow, buttons] as [NSView] {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48).isActive = true
+        for v in [editorCard, contactField, privacy, statusRow] as [NSView] {
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true
         }
         updateState()
     }

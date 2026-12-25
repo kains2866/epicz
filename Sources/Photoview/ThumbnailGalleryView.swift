@@ -366,7 +366,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
         grid.delegate = self
         grid.isSelectable = false
         grid.autoresizingMask = [.width]
-        grid.backgroundColors = [.windowBackgroundColor]
+        grid.backgroundColors = [Theme.windowSurface]
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = grid
@@ -447,7 +447,7 @@ final class ThumbnailGalleryView: NSView, NSCollectionViewDataSource, NSCollecti
     }
     required init?(coder: NSCoder) { nil }
 
-    override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+    override func updateLayer() { layer?.backgroundColor = Theme.windowSurface.cgColor }
     override var wantsUpdateLayer: Bool { true }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); scrolled() }
 
