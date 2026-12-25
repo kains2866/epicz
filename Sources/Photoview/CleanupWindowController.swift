@@ -110,7 +110,7 @@ private final class CleanupPanel: NSWindow {
     private func navigationIcon(_ symbol: String, _ key: String, _ action: Selector) -> (box: NSView, button: ToolbarButton) {
         let title = cleanupText(key)
         let pair = ToolbarButton.iconButton(target: self, symbol: symbol, tip: title, action: action,
-            size: NSSize(width: 28, height: 28), cornerRadius: 7, symbolSize: 14)
+            size: NSSize(width: 24, height: 24), cornerRadius: 6, symbolSize: 13)
         pair.1.setAccessibilityLabel(title)
         return pair
     }
@@ -334,7 +334,7 @@ private final class CleanupPanel: NSWindow {
         topDivider.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             topDivider.widthAnchor.constraint(equalToConstant: 1),
-            topDivider.heightAnchor.constraint(equalToConstant: 15),
+            topDivider.heightAnchor.constraint(equalToConstant: 14),
         ])
         let topLeadingSpacer = NSView()
         let topTrailingSpacer = NSView()
@@ -349,7 +349,7 @@ private final class CleanupPanel: NSWindow {
         top.alignment = .centerY
         top.spacing = 6
         top.edgeInsets = NSEdgeInsets(top: 8, left: 78, bottom: 8, right: 16)
-        top.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        top.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         for view in [statusDot, status, detailsButton, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
@@ -562,7 +562,7 @@ private final class CleanupPanel: NSWindow {
     }
     private func wideTopBarWidth() -> CGFloat {
         let trackW = sectionButtons.filter { CleanupSection.allCases[$0.tag].toReview }
-            .reduce(CGFloat(6)) { $0 + $1.intrinsicContentSize.width + 2 }
+            .reduce(CGFloat(4)) { $0 + $1.intrinsicContentSize.width + 2 }
         let keptW = keptButton?.intrinsicContentSize.width ?? 0
         let pendingW = pendingTabButton?.intrinsicContentSize.width ?? 0
         let scopeW = min(140, max(84, ceil(initial.canExpand ? scope.intrinsicContentSize.width : scopeTitle.intrinsicContentSize.width)))
