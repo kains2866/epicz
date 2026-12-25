@@ -572,7 +572,7 @@ private final class GroupHeading: NSView, NSCollectionViewElement {
     var groupID = ""
     var onCompare: ((String) -> Void)?
     let label = NSTextField(labelWithString: "")
-    private let compareButton = NSButton()
+    private let compareButton = ToolbarButton()
     var showsCompare = true { didSet { compareButton.isHidden = !showsCompare; needsLayout = true } }
 
     override init(frame: NSRect) {
@@ -585,7 +585,6 @@ private final class GroupHeading: NSView, NSCollectionViewElement {
         label.setAccessibilityElement(false)
         addSubview(label)
         compareButton.isBordered = false
-        compareButton.wantsLayer = true
         compareButton.layer?.cornerRadius = 6
         compareButton.title = cleanupText("review")
         compareButton.font = .systemFont(ofSize: 11.5, weight: .medium)

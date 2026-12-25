@@ -411,6 +411,21 @@ final class CleanupSectionButton: NSButton {
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
+    override var acceptsFirstResponder: Bool { isEnabled }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isEnabled, [36, 49, 76].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { performClick(nil) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let radius: CGFloat = 7
         let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)

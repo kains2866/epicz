@@ -149,6 +149,7 @@ final class EpiczLUTPanel: NSWindowController {
         window.contentMinSize = NSSize(width: 440, height: 336)
         window.title = L10n.t("lut.panel.title", "LUT 滤镜")
         Theme.styleWindow(window)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         super.init(window: window)
         Self.panels.add(self)

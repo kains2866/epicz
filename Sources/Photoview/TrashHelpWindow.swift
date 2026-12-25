@@ -13,6 +13,7 @@ final class TrashHelpWindowController: NSWindowController {
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = L10n.t("trashhelp.title", "找回删掉的照片")
         Theme.styleWindow(w)
+        w.isMovableByWindowBackground = true
         w.isReleasedWhenClosed = false
         super.init(window: w)
 

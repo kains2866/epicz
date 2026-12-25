@@ -15,6 +15,7 @@ import AppKit
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.t("menu.about", "关于 Flipic")
         Theme.styleWindow(window)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 580, height: 680))

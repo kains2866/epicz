@@ -46,6 +46,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = L10n.t("feedback.title", "反馈建议")
         Theme.styleWindow(window)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         super.init(window: window)
         build()

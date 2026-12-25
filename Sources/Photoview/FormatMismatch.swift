@@ -563,6 +563,7 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         win.title = L10n.t("mm.sheetTitle", "修复错误的图片后缀")
         Theme.styleWindow(win)
+        win.isMovableByWindowBackground = true
         win.minSize = NSSize(width: 500, height: 400)
         win.isReleasedWhenClosed = false
         super.init(window: win)

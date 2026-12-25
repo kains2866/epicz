@@ -68,7 +68,7 @@ private final class CleanupPanel: NSWindow {
     private var pendingTabButton: CleanupSectionButton?
     private let statusStrip = CleanupStatusStrip()
     private let statusDot = CleanupStatusDot()
-    private let detailsButton = NSButton()
+    private let detailsButton = ToolbarButton()
     private let detailsPopover = NSPopover()
     private let detailsContent = CleanupDetailsPopover()
     private var detailsRows = [(String, String)]()
@@ -295,8 +295,8 @@ private final class CleanupPanel: NSWindow {
         reviewSummary.identifier = .init("cleanup.reviewSummary")
         status.identifier = .init("cleanup.scanProgress")
         detailsButton.isBordered = false
-        detailsButton.wantsLayer = true
         detailsButton.layer?.cornerRadius = 5
+        detailsButton.layer?.borderWidth = 1
         detailsButton.title = cleanupText("details")
         detailsButton.font = .systemFont(ofSize: 11, weight: .medium)
         detailsButton.contentTintColor = .secondaryLabelColor
@@ -307,7 +307,7 @@ private final class CleanupPanel: NSWindow {
         detailsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: ceil(detailsButton.intrinsicContentSize.width) + 12).isActive = true
         detailsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         detailsButton.setContentHuggingPriority(.required, for: .horizontal)
-        Theme.paint(detailsButton, background: Theme.overlay(0.07))
+        Theme.paint(detailsButton, border: Theme.hairline)
         detailsPopover.behavior = .transient
         detailsPopover.contentViewController = detailsContent
         notice.textColor = .secondaryLabelColor
