@@ -43,9 +43,16 @@ final class CleanupComparisonView: NSView {
     private let panels = [Panel(), Panel()]
     private let strip = CleanupComparisonStrip()
     private enum Mode: Int { case parallel, split, alternate }
+    private enum Alignment { case pending, aligned, unaligned }
     private var preferredMode = Mode.split
-    private var aligned = false
+    private var alignment = Alignment.unaligned
+    private var aligned: Bool { alignment == .aligned }
+    private var awaitingSplit: Bool {
+        showsPair && preferredMode == .split && crop == nil && alignment == .pending
+    }
     private var checkingAlignment: Task<Void, Never>?
+    private let splitBackdrop = NSView()
+    private let splitStatus = NSTextField(labelWithString: L10n.t("wb.loading", "正在加载…"))
     private let shared = EpiczBeforeAfterView(frame: .zero, showsOpacityBar: false)
     private let splitTitle = L10n.t("beforeAfter.split", "对比分割线")
     private lazy var modes = GalleryModeSwitch(target: self, action: #selector(changeComparisonMode(_:)), options: [
@@ -81,8 +88,14 @@ final class CleanupComparisonView: NSView {
         shared.menuForSide = { [weak self] side in self?.panels[side].makeMenu?() }
         shared.onViewportChange = { [weak self] in
             guard let self, !self.installing, self.showingOverlay else { return }
-            self.viewport = self.shared.viewState
+            let state = self.shared.viewState
+            self.viewport = state
             self.syncZoom()
+            self.installing = true
+            for panel in self.panels where panel.image.currentImage != nil {
+                panel.image.applyViewState(state)
+            }
+            self.installing = false
         }
         addSubview(strip.view)
         addSubview(modes)
@@ -123,6 +136,14 @@ final class CleanupComparisonView: NSView {
             }
         }
         panels[0].image.onImageFrameChange = { [weak self] in self?.positionOutline() }
+        splitBackdrop.wantsLayer = true
+        splitBackdrop.layer?.backgroundColor = NSColor.black.cgColor
+        splitBackdrop.isHidden = true
+        splitStatus.alignment = .center
+        splitStatus.textColor = .white
+        splitStatus.lineBreakMode = .byTruncatingTail
+        splitBackdrop.addSubview(splitStatus)
+        addSubview(splitBackdrop)
         addSubview(shared)
         clear()
     }
@@ -153,7 +174,9 @@ final class CleanupComparisonView: NSView {
             strip.view.toolTip = candidateTip
             strip.show(orderedItems, image: image)
         }
-        display(single || items.count == 1 ? active : nil, focus: false)
+        let openSingle = single || items.count == 1
+        alignment = !openSingle && crop == nil ? .pending : .unaligned
+        display(openSingle ? active : nil, focus: false)
         preparePreviews()
         updateSelection(selected)
         if items.count > 2 { strip.view.scrollTo(index: candidate) }
@@ -419,10 +442,10 @@ final class CleanupComparisonView: NSView {
         }
     }
 
-    private func resetAlignment() {
+    private func resetAlignment(pending: Bool = false) {
         checkingAlignment?.cancel()
         checkingAlignment = nil
-        aligned = false
+        alignment = pending && showsPair && crop == nil ? .pending : .unaligned
         hideSharedView()
     }
 
@@ -439,21 +462,53 @@ final class CleanupComparisonView: NSView {
 
     private func checkAlignment() {
         checkingAlignment?.cancel()
-        aligned = false
+        checkingAlignment = nil
+        guard showsPair, crop == nil, panels.allSatisfy({ $0.retry.isHidden }) else {
+            alignment = .unaligned
+            updatePresentation()
+            return
+        }
+        guard let a = panels[0].image.currentImage, let b = panels[1].image.currentImage else {
+            let canStillLoad = panels.allSatisfy { $0.task != nil || $0.image.currentImage != nil || $0.loadedID == nil }
+            alignment = canStillLoad ? .pending : .unaligned
+            updatePresentation()
+            return
+        }
+        guard CleanupVisualVerification.canOverlaySizes(a, b) else {
+            alignment = .unaligned
+            updatePresentation()
+            return
+        }
+        if max(a.width * a.height, b.width * b.height) <= 1_000_000 {
+            alignment = CleanupVisualVerification.canOverlay(a, b) ? .aligned : .unaligned
+            updatePresentation()
+            return
+        }
+        if !(alignment == .aligned && showingOverlay) {
+            alignment = .pending
+        }
         updatePresentation()
-        guard items.count > 1, crop == nil, let a = panels[0].image.currentImage, let b = panels[1].image.currentImage,
-              panels.allSatisfy({ !$0.image.isShowingDraft && $0.retry.isHidden }) else { return }
         checkingAlignment = Task { [weak self] in
             let result = await Self.matches(a, b)
             guard !Task.isCancelled, let self, self.panels[0].image.currentImage === a,
                   self.panels[1].image.currentImage === b else { return }
-            self.aligned = result
+            self.alignment = result ? .aligned : .unaligned
             self.updatePresentation()
         }
     }
 
     private nonisolated static func matches(_ a: CGImage, _ b: CGImage) async -> Bool {
         !Task.isCancelled && CleanupVisualVerification.canOverlay(a, b)
+    }
+
+    private var headerHeight: CGFloat {
+        let separateStrip = bounds.width < 540 && items.count > 2
+        return items.count < 3 ? 36 : separateStrip ? 92 : 60
+    }
+
+    private func overlayFrame(top: CGFloat) -> CGRect {
+        let height = panels.map { $0.pane.frame.height }.min() ?? 0
+        return CGRect(x: 0, y: top, width: bounds.width, height: height)
     }
 
     private func updateActiveLabel() {
@@ -467,16 +522,23 @@ final class CleanupComparisonView: NSView {
     private func updatePresentation(animated: Bool = false) {
         let mode = currentMode
         let ready = panels.allSatisfy { $0.image.currentImage != nil && $0.retry.isHidden }
+        let awaiting = awaitingSplit
         modes.setEnabled(aligned, at: 1, tip: aligned ? splitTitle : L10n.t("cleanup.compare.unaligned", "无法确认两张照片对齐，请使用并排或闪切"))
         modes.setEnabled(ready, at: 2, tip: cleanupToolTip(L10n.t("cleanup.compare.alternate", "闪切"), shortcut: "␣"))
-        modes.select(index: preview == nil ? mode.rawValue : -1, animated: animated)
+        modes.select(index: preview == nil ? (awaiting ? Mode.split.rawValue : mode.rawValue) : -1, animated: animated)
         let focused = window?.firstResponder as? ZoomableImageView
         let restore = focused.map { $0.isDescendant(of: self) } ?? false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         if mode != .parallel, let a = panels[0].image.currentImage, let b = panels[1].image.currentImage {
+            let wasShowing = showingOverlay
+            splitBackdrop.isHidden = true
+            let frame = overlayFrame(top: headerHeight)
+            if !frame.isEmpty, shared.frame != frame { shared.frame = frame }
             shared.visibleSide = mode == .alternate ? active : nil
-            shared.isHidden = false
             for side in panels.indices {
                 panels[side].pane.isHidden = true
+                panels[side].status.isHidden = true
                 shared.image(for: side).onSingleClick = { [weak self] in
                     guard let self, self.currentMode == .alternate, self.active == side else { return }
                     self.togglePreview()
@@ -489,11 +551,36 @@ final class CleanupComparisonView: NSView {
                 let larger = a.width >= b.width ? a : b
                 let commonSize = a.width * b.height == b.width * a.height
                     ? CGSize(width: larger.width, height: larger.height) : nil
-                shared.setImages(before: a, after: b, beforeLogicalSize: commonSize, afterLogicalSize: commonSize)
-                if let viewport { shared.applyViewState(viewport) }
+                shared.setImages(before: a, after: b, beforeLogicalSize: commonSize, afterLogicalSize: commonSize,
+                                 resetToFit: !wasShowing,
+                                 initialViewState: viewport ?? (wasShowing ? shared.viewState : nil))
                 installing = false
             }
-        } else { hideSharedView() }
+            shared.isHidden = false
+            if !frame.isEmpty { shared.layoutSubtreeIfNeeded() }
+        } else if awaiting {
+            hideSharedView()
+            let frame = overlayFrame(top: headerHeight)
+            if !frame.isEmpty {
+                splitBackdrop.frame = frame
+                splitStatus.frame = CGRect(x: 8, y: floor((frame.height - 20) / 2),
+                                           width: max(0, frame.width - 16), height: 20)
+            }
+            splitBackdrop.isHidden = false
+            splitStatus.isHidden = !panels.contains { $0.image.currentImage == nil }
+            for side in panels.indices {
+                panels[side].pane.isHidden = true
+                panels[side].status.isHidden = true
+            }
+        } else {
+            splitBackdrop.isHidden = true
+            hideSharedView()
+            for side in panels.indices {
+                panels[side].pane.isHidden = false
+                panels[side].status.isHidden = panels[side].image.currentImage != nil
+            }
+        }
+        CATransaction.commit()
         updateActiveLabel()
         syncZoom()
         needsLayout = true
@@ -564,7 +651,7 @@ final class CleanupComparisonView: NSView {
         let fullSize = sourceEdge > 0 && CGFloat(max(image.width, image.height)) >= sourceEdge
         installing = true
         target.image.set(image: image, resetToFit: true, isNew: target.image.currentImage == nil,
-                         draft: preview && !fullSize, initialViewState: viewport)
+                         draft: preview && !fullSize, initialViewState: viewport, manualFadeDuration: 0)
         installing = false
         positionOutline()
         checkAlignment()
@@ -584,7 +671,7 @@ final class CleanupComparisonView: NSView {
         let panel = panels[side]
         let key = previewKey?(id)
         if !retry {
-            resetAlignment()
+            resetAlignment(pending: true)
             panel.reset()
             updatePresentation()
             configure(side: side)
@@ -596,7 +683,7 @@ final class CleanupComparisonView: NSView {
                 if !panel.image.isShowingDraft { return }
             } else {
                 panel.status.stringValue = L10n.t("wb.loading", "正在加载…")
-                panel.status.isHidden = false
+                panel.status.isHidden = awaitingSplit
             }
         }
         let pending = retry ? nil : key.flatMap(previews.pending)
@@ -630,8 +717,11 @@ final class CleanupComparisonView: NSView {
                     self.panels[side].needsLayout = true
                     self.resetAlignment()
                     self.updatePresentation()
+                } else {
+                    self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用")
+                    self.resetAlignment()
+                    self.updatePresentation()
                 }
-                else { self.panels[side].status.stringValue = L10n.t("cleanup.compare.unavailable", "图片不可用") }
                 return
             }
             self.install(result, side: side, preview: false)
@@ -704,9 +794,16 @@ final class CleanupComparisonView: NSView {
             if let viewport { panel.image.applyViewState(viewport) }
         }
         if showingOverlay {
-            let height = panels.map { $0.pane.frame.height }.min() ?? 0
-            shared.frame = CGRect(x: 0, y: top, width: width, height: height)
+            shared.frame = overlayFrame(top: top)
             shared.layoutSubtreeIfNeeded()
+            splitBackdrop.frame = .zero
+        } else if !splitBackdrop.isHidden {
+            let frame = overlayFrame(top: top)
+            splitBackdrop.frame = frame
+            splitStatus.frame = CGRect(x: 8, y: floor((frame.height - 20) / 2),
+                                       width: max(0, frame.width - 16), height: 20)
+        } else {
+            splitBackdrop.frame = .zero
         }
     }
 
