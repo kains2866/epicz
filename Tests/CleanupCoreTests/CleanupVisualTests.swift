@@ -156,6 +156,17 @@ extension CleanupVisualTests {
         XCTAssertEqual(Set(updated.keys), ["id30", "id31", "id32", "id33"])
     }
 
+    func testDeltaOmitsUnchangedRowWithSubThresholdLocalNoiseCollision() {
+        // Local code with Hamming distance 5 scores 1 point (< 4 threshold), so
+        // inserting `noise` at the front must not produce a query for `steady`.
+        let noise = signature(0xaaaa_aaaa_aaaa_aaaa, local: [0x0000_0000_0000_001f])
+        let steady = signature(0x5555_5555_5555_5555, local: [0x0000_0000_0000_0000])
+        let before = [("steady", steady)]
+        let after = [("noise", noise), ("steady", steady)]
+        let delta = checkDelta(before, after, changed: ["noise"])
+        XCTAssertEqual(Set(delta.keys), ["noise"])
+    }
+
     func testDeltaHonorsLocalSamplingAndRequiredQueries() {
         let source = signature(.max, local: Array(repeating: .max, count: 72) + [0])
         let query = signature(0, local: Array(repeating: 0x5555_5555_5555_5555, count: 96) + [0])

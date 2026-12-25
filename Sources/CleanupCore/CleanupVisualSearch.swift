@@ -247,7 +247,7 @@ public final class CleanupVisualSearch {
                                     after: [(String, CleanupVisualSignature)],
                                     changed: Set<String>, required: Set<String>) -> [String: [String]] {
         guard !after.isEmpty else { return [:] }
-        let queries = affectedRows(before: before, after: after, changed: changed, required: required)
+        let (queries, fullReplay) = affectedRows(before: before, after: after, changed: changed, required: required)
         guard !queries.isEmpty else { return [:] }
 
         // Replay only the buckets these queries read. Even non-scoring postings
@@ -258,13 +258,48 @@ public final class CleanupVisualSearch {
                 for part in 0..<4 { needed[key(code, table, part)] = true }
             }
         }
+        // In large libraries, inserting recent photos at the front can touch many
+        // buckets and trigger <4-point noise collisions on thousands of older rows
+        // whose top-32 hit list does not change. Compare against `before` on the
+        // same needed buckets so unchanged rows never trigger SQLite feature loads
+        // or visual verification.
+        var beforeHits = [String: [String]]()
+        if !fullReplay, !before.isEmpty {
+            let candidates = Set(queries.compactMap { row -> String? in
+                let id = after[row].0
+                return !changed.contains(id) && !required.contains(id) ? id : nil
+            })
+            if !candidates.isEmpty {
+                var beforeQueries = [Int]()
+                beforeQueries.reserveCapacity(candidates.count)
+                for (i, (id, _)) in before.enumerated() where candidates.contains(id) {
+                    beforeQueries.append(i)
+                }
+                let oldIndex = CleanupVisualSearch()
+                beforeHits.reserveCapacity(beforeQueries.count)
+                var start = 0
+                for row in beforeQueries {
+                    for i in start..<row { oldIndex.store(before[i].1, id: before[i].0, needed: needed) }
+                    let (id, signature) = before[row]
+                    beforeHits[id] = oldIndex.hits(signature, id: id)
+                    start = row
+                }
+            }
+        }
         let index = CleanupVisualSearch()
         var result = [String: [String]](minimumCapacity: queries.count)
         var start = 0
         for row in queries {
             for i in start..<row { index.store(after[i].1, id: after[i].0, needed: needed) }
             let (id, signature) = after[row]
-            result[id] = index.hits(signature, id: id)
+            let current = index.hits(signature, id: id)
+            if !fullReplay, !changed.contains(id), !required.contains(id),
+               let previous = beforeHits[id], current == previous,
+               current.allSatisfy({ !changed.contains($0) }) {
+                start = row
+                continue
+            }
+            result[id] = current
             start = row
         }
         return result
@@ -278,13 +313,13 @@ public final class CleanupVisualSearch {
 
     private static func affectedRows(before: [(String, CleanupVisualSignature)],
                                      after: [(String, CleanupVisualSignature)],
-                                     changed: Set<String>, required: Set<String>) -> [Int] {
+                                     changed: Set<String>, required: Set<String>) -> (rows: [Int], fullReplay: Bool) {
         if changed.isEmpty {
-            guard before.elementsEqual(after, by: { $0.0 == $1.0 }) else { return Array(after.indices) }
-            return after.indices.filter { required.contains(after[$0].0) }
+            guard before.elementsEqual(after, by: { $0.0 == $1.0 }) else { return (Array(after.indices), true) }
+            return (after.indices.filter { required.contains(after[$0].0) }, false)
         }
         if before.isEmpty || (changed.count >= after.count && after.allSatisfy({ changed.contains($0.0) })) {
-            return Array(after.indices)
+            return (Array(after.indices), true)
         }
         // Only buckets addressed by changed sources can gain or lose postings.
         var touched = [Bool](repeating: false, count: bucketCount)
@@ -330,7 +365,7 @@ public final class CleanupVisualSearch {
                 oldRow += 1
             }
             // An unreported move invalidates both the posting order and cached hits.
-            guard oldRow < before.count, before[oldRow].0 == id else { return Array(after.indices) }
+            guard oldRow < before.count, before[oldRow].0 == id else { return (Array(after.indices), true) }
             oldRow += 1
             var affected = required.contains(id)
             if !affected && !dirtyCodes.isEmpty {
@@ -349,6 +384,6 @@ public final class CleanupVisualSearch {
             if affected { queries.append(row) }
             record(signature, old: true, new: true)
         }
-        return queries
+        return (queries, false)
     }
 }
