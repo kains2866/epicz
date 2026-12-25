@@ -217,8 +217,10 @@ import XCTest
         let first = FakeAssets(count: 4, modificationDate: stamp)
         first.cleanupHistory = history(1)
         _ = try await scan(library, first, index: index)
-        let assets = FakeAssets(count: 6, modificationDate: stamp)
-        assets.cleanupHistory = history(2, changes: ["4", "5"])
+        let photos = FakeAssets(count: 6, modificationDate: stamp)
+        let video = LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 4))
+        let assets = OrderedAssets((0..<6).map { photos.item(at: $0) } + [video],
+                                   history(2, changes: ["4", "5", "v"]))
         let source = CleanupSource.photos(library, assets, "Test", nil, false)
         let run = CleanupRun(source, full: false, index: index)
         _ = NSApplication.shared
@@ -229,9 +231,11 @@ import XCTest
         let label = try XCTUnwrap(controls.first { $0.identifier?.rawValue == "cleanup.scanProgress" } as? NSTextField)
         let bar = try XCTUnwrap(controls.compactMap { $0 as? NSProgressIndicator }.first { $0.style == .bar })
         var passes = [CleanupRun.SyncProgress]()
+        XCTAssertEqual(controller.debugScopeText, "Test (6)")
         run.update = { [weak run] _ in
             guard let run else { return }
             controller.updateProgress(run)
+            XCTAssertEqual(controller.debugScopeText, "Test (6)")
             guard let pass = run.syncProgress else { return }
             passes.append(pass)
             XCTAssertTrue(label.stringValue.contains(pass.text))
@@ -261,7 +265,9 @@ import XCTest
         XCTAssertNil(run.syncProgress)
         XCTAssertFalse(bar.isIndeterminate)
         XCTAssertEqual(passes.first?.phase, .syncChanges)
-        XCTAssertEqual(passes.first?.total, 2)
+        XCTAssertEqual(passes.first?.total, 3)
+        XCTAssertEqual(run.session.skippedVideos, 1)
+        XCTAssertEqual(assets.reads, ["4", "5", "v"])
         XCTAssertTrue(passes.contains { $0.phase == .syncPreparing })
         let visual = passes.filter { $0.phase == .syncVisual }
         XCTAssertEqual(visual.first?.completed, 0)
@@ -454,6 +460,7 @@ import XCTest
     }
 
     private final class OrderedAssets: LibraryAssets {
+        var photoCount: Int { items.filter { !$0.isVideo }.count }
         let items: [LibraryImageItem]
         let cleanupHistory: CleanupHistory?
         private(set) var reads = [String]()

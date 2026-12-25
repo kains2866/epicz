@@ -255,7 +255,7 @@ private final class CleanupPanel: NSWindow {
         pendingButton.identifier = NSUserInterfaceItemIdentifier("cleanup.pending")
         position.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         position.textColor = .secondaryLabelColor
-        scope.addItem(withTitle: "\(initial.title) (\(initial.count))")
+        scope.addItem(withTitle: "\(initial.title) (\(initial.scanCount))")
         scopeTitle.stringValue = scope.title
         scopeTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         scopeTitle.lineBreakMode = .byTruncatingMiddle

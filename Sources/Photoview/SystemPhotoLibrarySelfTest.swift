@@ -1364,6 +1364,7 @@ enum SystemPhotoLibrarySelfTest {
 }
 
 final class FakeAssets: LibraryAssets {
+    var photoCount: Int { count }
     var cleanupHistory: CleanupHistory?
     let count: Int
     let offset: Int

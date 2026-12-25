@@ -281,7 +281,7 @@ import PhotoKitProtocolCore
         self.persist = namespace != nil && (index != nil || !QuietTest.on)
         self.full = full
         session = CleanupScanSession(fullVerification: full)
-        total = source.count
+        total = source.scanCount
     }
 
     func cancel() {
@@ -673,7 +673,7 @@ extension CleanupRun {
             if restoring {
                 session = CleanupScanSession()
                 photos = [:]; order = []; missing = []; matches = []
-                total = assets.count; completed = 0; verified = 0; unavailable = 0; reused = 0; analyzed = 0
+                completed = 0; verified = 0; unavailable = 0; reused = 0; analyzed = 0
                 restoring = false
                 restored = 0
             }
@@ -715,8 +715,8 @@ extension CleanupRun {
         session = result.session
         missing = result.missing
         self.matches = matches
+        // A preview excludes pending changes. Keep the current library's photo total.
         completed = order.count
-        total = completed
         verified = session.verified
         unavailable = missing.count
         restored = max(0, result.analyzedCount - analyzed - reused)

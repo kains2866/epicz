@@ -264,6 +264,7 @@ struct CleanupHistory: Sendable {
 
 protocol LibraryAssets {
     var count: Int { get }
+    var photoCount: Int { get }
     var cleanupHistory: CleanupHistory? { get }
     func item(at index: Int) -> LibraryImageItem
     func index(of id: String) -> Int?
@@ -273,6 +274,7 @@ protocol LibraryAssets {
 }
 
 extension LibraryAssets {
+    var photoCount: Int { (0..<count).lazy.filter { !self.item(at: $0).isVideo }.count }
     var cleanupHistory: CleanupHistory? { nil }
 
     func dateValues(for sort: LibrarySortOrder) -> [Date?] {
@@ -736,6 +738,7 @@ private struct PhotoSortIndex {
 
 private struct PhotoSnapshot: LibraryAssets {
     let result: PHFetchResult<PHAsset>?
+    var photoCount: Int { result?.countOfAssets(with: .image) ?? 0 }
     let access: PhotoKitAccess
     let count: Int
     let sortIndex: PhotoSortIndex?
