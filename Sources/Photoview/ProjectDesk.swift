@@ -13,7 +13,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
     private let table = NSTableView()
     private let browser = DeskBrowser()
     private let summary = NSTextField(labelWithString: "")
-    private let progress = NSProgressIndicator()
+    private let progress = CleanupProgressRail()
     private var catalog: ProjectCatalog?
     private var rows: [DeskProject] = []
     private var current: DeskProject?
@@ -26,15 +26,17 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = L10n.t("wb.title", "工作台")
+        Theme.styleWindow(window)
         window.minSize = NSSize(width: 880, height: 510)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         let content = window.contentView!
-        let sidebar = NSVisualEffectView()
-        sidebar.material = .sidebar
+        let sidebar = ThemeCardView(background: Theme.sidebarSurface, border: nil, cornerRadius: 0)
+        let divider = ThemeHairline(horizontal: false)
+        let footerLine = ThemeHairline()
         let heading = NSTextField(labelWithString: L10n.t("wb.projects", "项目"))
-        heading.font = .boldSystemFont(ofSize: 15)
+        heading.font = .systemFont(ofSize: 13.5, weight: .semibold)
         let add = button("plus", L10n.t("wb.addFolder", "添加文件夹…"), #selector(addFolders))
         let editTitle = [L10n.t("wb.moveToGroup", "移至分组"), L10n.t("wb.color", "颜色"), L10n.t("wb.status", "状态")].joined(separator: " · ")
         actions = [button("pencil", editTitle, #selector(editProject)),
@@ -46,12 +48,14 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         help.target = NSApp.delegate
         help.toolTip = ContextHelp.desk.tooltip
         let tools = NSStackView(views: [heading, add] + actions + [help])
-        tools.spacing = 4
+        tools.spacing = 2
         let column = NSTableColumn(identifier: .init("project"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .sourceList
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = NSSize(width: 0, height: 2)
         table.rowHeight = 62
         table.dataSource = self
         table.delegate = self
@@ -63,35 +67,49 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         scroll.documentView = table
         progress.isIndeterminate = false
         progress.maxValue = 1
-        progress.controlSize = .small
-        summary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        summary.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        summary.textColor = .secondaryLabelColor
         summary.lineBreakMode = .byTruncatingTail
         let retry = button("arrow.clockwise", L10n.t("guide.refresh", "刷新进度"), #selector(refresh))
-        for view in [sidebar, browser] as [NSView] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
-        for view in [tools, scroll, summary, retry, progress] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [sidebar, divider, browser] as [NSView] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [tools, scroll, footerLine, progress, summary, retry] as [NSView] { sidebar.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor), sidebar.widthAnchor.constraint(equalToConstant: 248),
             sidebar.topAnchor.constraint(equalTo: content.topAnchor), sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            tools.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 12), tools.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            tools.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: content.topAnchor), divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            tools.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 42), tools.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
+            tools.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
             scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 10), scroll.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 8), scroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -6),
+            footerLine.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), footerLine.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            footerLine.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -10),
+            progress.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), progress.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            progress.topAnchor.constraint(equalTo: footerLine.topAnchor), progress.heightAnchor.constraint(equalToConstant: 2),
             summary.leadingAnchor.constraint(equalTo: tools.leadingAnchor), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -4),
+            summary.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -12),
             retry.trailingAnchor.constraint(equalTo: tools.trailingAnchor), retry.centerYAnchor.constraint(equalTo: summary.centerYAnchor),
-            progress.leadingAnchor.constraint(equalTo: tools.leadingAnchor), progress.trailingAnchor.constraint(equalTo: tools.trailingAnchor),
-            progress.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -14), progress.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 10),
             browser.topAnchor.constraint(equalTo: content.topAnchor), browser.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            browser.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor), browser.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+            browser.leadingAnchor.constraint(equalTo: divider.trailingAnchor), browser.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { nil }
 
     private func button(_ icon: String, _ title: String, _ action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: icon, accessibilityDescription: title)!, target: self, action: action)
-        button.bezelStyle = .inline
+        let button = ToolbarButton()
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        button.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
+        button.target = self
+        button.action = action
         button.toolTip = title
-        button.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        button.setAccessibilityLabel(title)
+        button.stripInternalSizeConstraints()
+        button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
         return button
     }
 
@@ -153,6 +171,10 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        ThemeNeutralRowView(horizontalInset: 8, cornerRadius: 9)
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let project = rows[row]

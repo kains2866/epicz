@@ -240,4 +240,33 @@ final class CleanupGridViewTests: XCTestCase {
         XCTAssertTrue(view.grid.selectionIndexPaths.isEmpty)
         XCTAssertEqual(view.grid.numberOfSections, 0)
     }
+
+    func testGroupedDeckPacksPairCardsInTwoColumnsAndSpansLargerGroups() throws {
+        let (window, view) = makeGrid(width: 1040, height: 720)
+        defer { withExtendedLifetime(window) {} }
+        let triple = CleanupGridGroup(id: "triple", title: "Burst", items: ["t0", "t1", "t2"].map {
+            CleanupGridItem(id: $0, title: $0, detail: "", staged: false, suggested: false)
+        })
+        view.show([group("p1"), group("p2"), triple], selected: []) { _, _ in nil }
+        view.layoutSubtreeIfNeeded()
+        let firstPair = try XCTUnwrap(view.grid.layoutAttributesForSupplementaryElement(
+            ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0))).frame
+        let secondPair = try XCTUnwrap(view.grid.layoutAttributesForSupplementaryElement(
+            ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1))).frame
+        let wideBurst = try XCTUnwrap(view.grid.layoutAttributesForSupplementaryElement(
+            ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 2))).frame
+        XCTAssertEqual(firstPair.minY, secondPair.minY, accuracy: 1)
+        XCTAssertLessThan(firstPair.maxX, secondPair.minX)
+        XCTAssertGreaterThan(wideBurst.minY, firstPair.maxY)
+        XCTAssertGreaterThan(wideBurst.width, firstPair.width * 1.5)
+
+        window.setContentSize(NSSize(width: 640, height: 720))
+        view.layoutSubtreeIfNeeded()
+        let narrowFirst = try XCTUnwrap(view.grid.layoutAttributesForSupplementaryElement(
+            ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0))).frame
+        let narrowSecond = try XCTUnwrap(view.grid.layoutAttributesForSupplementaryElement(
+            ofKind: NSCollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 1))).frame
+        XCTAssertEqual(narrowFirst.minX, narrowSecond.minX, accuracy: 1)
+        XCTAssertGreaterThan(narrowSecond.minY, narrowFirst.maxY)
+    }
 }

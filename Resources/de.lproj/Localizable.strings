@@ -233,6 +233,7 @@ Ordner oder Bild hineinziehen zum Öffnen";
 "cleanup.ui.warning" = "Löscht Fotos aus „Fotos“ und von synchronisierten Geräten. Wiederherstellung in „Fotos“ unter „Zuletzt gelöscht“.";
 "cleanup.ui.hardlink" = "Hardlink";
 "cleanup.ui.progress" = "Originale geprüft %d · Übersprungene Videos %d · Nicht verfügbar %d";
+"cleanup.ui.details" = "Details";
 "cleanup.ui.crop" = "Zugeschnitten";
 "cleanup.ui.color" = "Farben angepasst";
 "cleanup.ui.transform" = "Transformiert";

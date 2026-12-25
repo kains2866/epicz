@@ -108,6 +108,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = L10n.t("trashbrowse.title", "废纸篓里的照片")
+        Theme.styleWindow(w)
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.delegate = self
@@ -131,7 +132,10 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
             col.width = width
             table.addTableColumn(col)
         }
-        table.rowHeight = 44
+        table.rowHeight = 50
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = NSSize(width: 0, height: 2)
         table.allowsMultipleSelection = true
         // 代码里建的表格默认没有表头视图，不给的话第一行会被表头压住
         table.headerView = NSTableHeaderView()
@@ -142,8 +146,17 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
 
         let scroll = NSScrollView()
         scroll.documentView = table
+        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        let heading = NSTextField(labelWithString: window?.title ?? L10n.t("trashbrowse.title", "废纸篓里的照片"))
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = .labelColor
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        let headerLine = ThemeHairline()
 
         status.font = .systemFont(ofSize: 12)
         status.isSelectable = true
@@ -161,6 +174,7 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
 
         restoreOriginalButton.title = L10n.t("trashbrowse.restoreOriginal", "放回原处")
         restoreOriginalButton.bezelStyle = .rounded
+        restoreOriginalButton.keyEquivalent = "\r"
         restoreOriginalButton.target = self
         restoreOriginalButton.action = #selector(restoreOriginal(_:))
 
@@ -173,8 +187,10 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         rescan.target = self
         rescan.action = #selector(rescan(_:))
         rescan.bezelStyle = .rounded
+        rescan.translatesAutoresizingMaskIntoConstraints = false
         detailsButton.title = L10n.t("trashbrowse.details", "查看详情…")
         detailsButton.bezelStyle = .rounded
+        detailsButton.controlSize = .small
         detailsButton.target = self
         detailsButton.action = #selector(showDetails)
         detailsButton.translatesAutoresizingMaskIntoConstraints = false
@@ -194,35 +210,64 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         emptyStack.translatesAutoresizingMaskIntoConstraints = false
         emptyStack.isHidden = true
 
-        let buttons = NSStackView(views: [restoreOriginalButton, restoreToButton, revealButton, rescan])
-        buttons.orientation = .horizontal
-        buttons.spacing = 10
-        buttons.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(heading)
+        headerBar.addSubview(rescan)
+        headerBar.addSubview(headerLine)
 
+        let footerBar = ThemeCardView(background: Theme.cardSurface, border: nil, cornerRadius: 0)
+        footerBar.translatesAutoresizingMaskIntoConstraints = false
+        let footerLine = ThemeHairline()
+        let buttons = NSStackView(views: [revealButton, restoreToButton, restoreOriginalButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        footerBar.addSubview(footerLine)
+        footerBar.addSubview(status)
+        footerBar.addSubview(detailsButton)
+        footerBar.addSubview(buttons)
+
+        content.addSubview(headerBar)
         content.addSubview(scroll)
         content.addSubview(emptyStack)
-        content.addSubview(detailsButton)
-        content.addSubview(buttons)
-        content.addSubview(status)
+        content.addSubview(footerBar)
         NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: content.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 48),
+            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 76),
+            heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            rescan.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -16),
+            rescan.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
+
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: content.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -52),
+            scroll.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footerBar.topAnchor),
             emptyStack.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyStack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             emptyStack.widthAnchor.constraint(equalToConstant: 400),
             emptyLabel.widthAnchor.constraint(equalTo: emptyStack.widthAnchor),
-            buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
-            status.leadingAnchor.constraint(equalTo: buttons.leadingAnchor),
-            status.trailingAnchor.constraint(equalTo: detailsButton.leadingAnchor, constant: -12),
-            status.centerYAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 26),
-            status.heightAnchor.constraint(lessThanOrEqualToConstant: 40),
-            detailsButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+
+            footerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footerBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            footerLine.topAnchor.constraint(equalTo: footerBar.topAnchor),
+            footerLine.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor),
+            footerLine.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor),
+            status.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 16),
+            status.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 10),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: detailsButton.leadingAnchor, constant: -10),
+            detailsButton.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -16),
             detailsButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            buttons.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -16),
+            buttons.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 10),
+            buttons.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -12),
         ])
-        window?.contentMinSize = NSSize(width: max(520, buttons.fittingSize.width + 40), height: 320)
+        window?.contentMinSize = NSSize(width: max(540, buttons.fittingSize.width + 64), height: 340)
     }
 
     @objc private func showDetails() {
@@ -435,6 +480,10 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
     // MARK: - 表格
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        ThemeNeutralRowView(horizontalInset: 10, cornerRadius: 8)
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let id = tableColumn?.identifier, items.indices.contains(row) else { return nil }

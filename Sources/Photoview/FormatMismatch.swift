@@ -537,7 +537,7 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
     private let listStack = NSStackView()
     private let selectAllButton = NSButton(title: "", target: nil, action: nil)
     private let countLabel = NSTextField(labelWithString: "")
-    private let progressBar = NSProgressIndicator()
+    private let progressBar = CleanupProgressRail()
     private let cancelButton = NSButton(title: "", target: nil, action: nil)
     private let applyButton = NSButton(title: "", target: nil, action: nil)
     private var rowChecks: [NSButton] = []
@@ -559,10 +559,12 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
         self.selected = Array(repeating: true, count: items.count)
         self.onComplete = onComplete
 
-        let win = RepairWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
+        let win = RepairWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 490),
                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         win.title = L10n.t("mm.sheetTitle", "修复错误的图片后缀")
-        win.minSize = NSSize(width: 500, height: 380)
+        Theme.styleWindow(win)
+        win.isMovableByWindowBackground = true
+        win.minSize = NSSize(width: 500, height: 400)
         win.isReleasedWhenClosed = false
         super.init(window: win)
         win.delegate = self
@@ -648,10 +650,17 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
         modeHintLabel.font = .systemFont(ofSize: 11.5)
         modeHintLabel.textColor = .secondaryLabelColor
 
-        let modeBox = NSView()
-        modeBox.wantsLayer = true
-        modeBox.layer?.cornerRadius = 8
-        modeBox.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.10).cgColor
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        let barTitle = NSTextField(labelWithString: window?.title ?? L10n.t("mm.sheetTitle", "修复错误的图片后缀"))
+        barTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        barTitle.textColor = .labelColor
+        barTitle.translatesAutoresizingMaskIntoConstraints = false
+        let headerLine = ThemeHairline()
+        headerBar.addSubview(barTitle)
+        headerBar.addSubview(headerLine)
+
+        let modeBox = ThemeCardView()
         modeBox.translatesAutoresizingMaskIntoConstraints = false
         let modeStack = NSStackView(views: [renameRadio, jpegRadio, modeHintLabel])
         modeStack.orientation = .vertical
@@ -665,7 +674,7 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
         listStack.orientation = .vertical
         listStack.alignment = .leading
         listStack.spacing = 4
-        listStack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        listStack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
         final class FlippedDoc: NSView { override var isFlipped: Bool { true } }
@@ -673,14 +682,16 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(listStack)
 
+        let listCard = ThemeCardView()
+        listCard.translatesAutoresizingMaskIntoConstraints = false
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = .controlBackgroundColor
-        scroll.borderType = .bezelBorder
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
         scroll.documentView = doc
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        listCard.addSubview(scroll)
 
         for (idx, item) in items.enumerated() {
             let check = NSButton(checkboxWithTitle: "", target: self, action: #selector(rowToggled(_:)))
@@ -763,16 +774,33 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
         bottomRow.spacing = 8
         bottomRow.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [headerRow, modeBox, scroll, progressBar, bottomRow] as [NSView] {
+        let footerBar = ThemeCardView(background: Theme.cardSurface, border: nil, cornerRadius: 0)
+        footerBar.translatesAutoresizingMaskIntoConstraints = false
+        let footerLine = ThemeHairline()
+        footerBar.addSubview(footerLine)
+        footerBar.addSubview(progressBar)
+        footerBar.addSubview(bottomRow)
+
+        for v in [headerBar, headerRow, modeBox, listCard, footerBar] as [NSView] {
             content.addSubview(v)
         }
 
         NSLayoutConstraint.activate([
-            headerRow.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            headerBar.topAnchor.constraint(equalTo: content.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            barTitle.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            barTitle.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
+
+            headerRow.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 14),
             headerRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             headerRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
 
-            modeBox.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 14),
+            modeBox.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 12),
             modeBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             modeBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             modeStack.topAnchor.constraint(equalTo: modeBox.topAnchor),
@@ -780,10 +808,14 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
             modeStack.leadingAnchor.constraint(equalTo: modeBox.leadingAnchor),
             modeStack.trailingAnchor.constraint(equalTo: modeBox.trailingAnchor),
 
-            scroll.topAnchor.constraint(equalTo: modeBox.bottomAnchor, constant: 12),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scroll.bottomAnchor.constraint(equalTo: progressBar.topAnchor, constant: -10),
+            listCard.topAnchor.constraint(equalTo: modeBox.bottomAnchor, constant: 12),
+            listCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            listCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            listCard.bottomAnchor.constraint(equalTo: footerBar.topAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: listCard.topAnchor, constant: 1),
+            scroll.bottomAnchor.constraint(equalTo: listCard.bottomAnchor, constant: -1),
+            scroll.leadingAnchor.constraint(equalTo: listCard.leadingAnchor, constant: 1),
+            scroll.trailingAnchor.constraint(equalTo: listCard.trailingAnchor, constant: -1),
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             doc.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
@@ -792,13 +824,21 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
             listStack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             listStack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
 
-            progressBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            progressBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            progressBar.bottomAnchor.constraint(equalTo: bottomRow.topAnchor, constant: -10),
+            footerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footerBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            footerLine.topAnchor.constraint(equalTo: footerBar.topAnchor),
+            footerLine.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor),
+            footerLine.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor),
+            progressBar.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor),
+            progressBar.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor),
+            progressBar.topAnchor.constraint(equalTo: footerBar.topAnchor),
+            progressBar.heightAnchor.constraint(equalToConstant: 2),
 
-            bottomRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            bottomRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            bottomRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            bottomRow.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 20),
+            bottomRow.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -20),
+            bottomRow.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 10),
+            bottomRow.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -12),
         ])
     }
 

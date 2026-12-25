@@ -233,6 +233,7 @@ Açmak için klasör veya resim sürükleyin";
 "cleanup.ui.warning" = "Fotoğraflar’dan ve eşzamanlanan aygıtlardan silinir. Fotoğraflar’da Son Silinenler’den kurtarabilirsiniz.";
 "cleanup.ui.hardlink" = "Sabit bağlantı";
 "cleanup.ui.progress" = "Doğrulanan orijinaller %d · Atlanan video %d · Kullanılamayan %d";
+"cleanup.ui.details" = "Ayrıntılar";
 "cleanup.ui.crop" = "Kırpılmış";
 "cleanup.ui.color" = "Rengi ayarlanmış";
 "cleanup.ui.transform" = "Dönüştürülmüş";

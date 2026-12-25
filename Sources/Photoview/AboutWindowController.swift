@@ -14,29 +14,65 @@ import AppKit
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 680),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.t("menu.about", "关于 Flipic")
+        Theme.styleWindow(window)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
 
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 580, height: 680))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 580, height: 680))
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        let heading = NSTextField(labelWithString: window.title)
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = .labelColor
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        let headerLine = ThemeHairline()
+        headerBar.addSubview(heading)
+        headerBar.addSubview(headerLine)
+
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 680))
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 636))
         textView.isEditable = false
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 26, height: 26)
+        textView.textContainerInset = NSSize(width: 26, height: 22)
         textView.autoresizingMask = [.width]
         textView.textStorage?.setAttributedString(aboutContent())
         scroll.documentView = textView
-        // 右上角「反馈建议…」，和标题同一行，跟着内容一起滚动
+
         if FeedbackWindowController.configuredEndpoint != nil {
             let feedback = NSButton(title: L10n.t("menu.feedback", "反馈建议…"), target: NSApp.delegate,
                                     action: #selector(AppDelegate.showFeedback(_:)))
             feedback.bezelStyle = .rounded
-            feedback.sizeToFit()
-            feedback.frame.origin = NSPoint(x: textView.frame.width - feedback.frame.width - 22, y: 24)
-            feedback.autoresizingMask = [.minXMargin, .maxYMargin]
-            textView.addSubview(feedback)
+            feedback.controlSize = .small
+            feedback.translatesAutoresizingMaskIntoConstraints = false
+            headerBar.addSubview(feedback)
+            NSLayoutConstraint.activate([
+                feedback.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -16),
+                feedback.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            ])
         }
-        window.contentView = scroll
+
+        root.addSubview(headerBar)
+        root.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: root.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        window.contentView = root
         window.center()
 
         self.window = window

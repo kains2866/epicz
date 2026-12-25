@@ -48,6 +48,7 @@ struct LibraryFilteredAssets: LibraryAssets {
     private let captureDates: [Date?]
     private let modificationDates: [Date?]
     let count: Int
+    let photoCount: Int
 
     init?(base: LibraryAssets, filter: LibraryFilter, state: LibraryPicksState) {
         guard filter.isActive else { return nil }
@@ -55,6 +56,7 @@ struct LibraryFilteredAssets: LibraryAssets {
         var indices: [Int] = []
         var captures: [Date?] = []
         var modifications: [Date?] = []
+        var photos = 0
         for index in 0..<base.count {
             let item = base.item(at: index)
             if filter.matches(id: item.id, state: state, nativeRating: item.nativeRating) {
@@ -62,6 +64,7 @@ struct LibraryFilteredAssets: LibraryAssets {
                 indices.append(index)
                 captures.append(item.captureDate)
                 modifications.append(item.modificationDate)
+                if !item.isVideo { photos += 1 }
             }
         }
         self.base = base
@@ -70,6 +73,7 @@ struct LibraryFilteredAssets: LibraryAssets {
         self.captureDates = captures
         self.modificationDates = modifications
         self.count = kept.count
+        self.photoCount = photos
     }
 
     func item(at index: Int) -> LibraryImageItem {

@@ -111,6 +111,19 @@ final class FolderCleanupTests: XCTestCase {
         XCTAssertEqual(reopened.reused, 1)
     }
 
+    @MainActor func testFolderScanCountExcludesVideos() throws {
+        _ = try photo("a")
+        _ = try photo("b")
+        try Data().write(to: root.appendingPathComponent("clip.mp4"))
+        let folder = FolderModel()
+        XCTAssertTrue(folder.open(url: root))
+        let source = CleanupSource.folder(folder)
+        XCTAssertEqual(source.count, 3)
+        XCTAssertEqual(source.scanCount, 2)
+        let run = CleanupRun(source, full: false, index: CleanupIndex(root: nil))
+        XCTAssertEqual(run.total, 2)
+    }
+
     @MainActor func testSlowVolumesUseOneCleanupReader() async {
         let original = Volumes.debugForceSlow
         defer { Volumes.debugForceSlow = original }

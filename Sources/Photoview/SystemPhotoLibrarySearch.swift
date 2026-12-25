@@ -325,10 +325,12 @@ struct LibrarySearchMatcher: Sendable {
 struct LibrarySearchFilter: LibraryAssets {
     private let items: [LibraryImageItem]
     private let positions: [String: Int]
+    let photoCount: Int
 
     init(_ items: [LibraryImageItem]) {
         self.items = items
         positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
+        photoCount = items.reduce(0) { $0 + ($1.isVideo ? 0 : 1) }
     }
 
     var count: Int { items.count }

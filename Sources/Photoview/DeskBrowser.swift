@@ -4,24 +4,30 @@ import AppKit
 private final class DeskTile: NSCollectionViewItem {
     static let reuse = NSUserInterfaceItemIdentifier("deskTile")
     var request: Operation?
-    override var isSelected: Bool { didSet { view.layer?.borderWidth = isSelected ? 3 : 0 } }
+    override var isSelected: Bool {
+        didSet {
+            view.layer?.borderWidth = isSelected ? 2 : 1
+            Theme.paint(view, border: isSelected ? Theme.overlay(0.55) : Theme.hairline)
+        }
+    }
 
     override func loadView() {
-        view = NSView()
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 7
-        view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        let card = ThemeCardView(background: Theme.cardSurface, border: Theme.hairline, cornerRadius: 9)
+        view = card
+        let matte = ThemeCardView(background: Theme.matteSurface, border: nil, cornerRadius: 6)
         let image = NSImageView()
         image.imageScaling = .scaleProportionallyUpOrDown
         let name = NSTextField(labelWithString: "")
-        name.font = .systemFont(ofSize: 11)
+        name.font = .systemFont(ofSize: 11, weight: .medium)
         name.alignment = .center
         name.lineBreakMode = .byTruncatingMiddle
-        for child in [image, name] as [NSView] { view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false }
+        for child in [matte, image, name] as [NSView] { view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false }
         NSLayoutConstraint.activate([
-            image.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), image.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5),
-            image.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), image.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4),
-            name.leadingAnchor.constraint(equalTo: image.leadingAnchor), name.trailingAnchor.constraint(equalTo: image.trailingAnchor),
+            matte.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6), matte.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            matte.topAnchor.constraint(equalTo: view.topAnchor, constant: 6), matte.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -5),
+            image.leadingAnchor.constraint(equalTo: matte.leadingAnchor, constant: 2), image.trailingAnchor.constraint(equalTo: matte.trailingAnchor, constant: -2),
+            image.topAnchor.constraint(equalTo: matte.topAnchor, constant: 2), image.bottomAnchor.constraint(equalTo: matte.bottomAnchor, constant: -2),
+            name.leadingAnchor.constraint(equalTo: matte.leadingAnchor), name.trailingAnchor.constraint(equalTo: matte.trailingAnchor),
             name.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)
         ])
         imageView = image
@@ -39,6 +45,7 @@ private final class DeskTile: NSCollectionViewItem {
 final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     enum Mode: Int, CaseIterable { case grid, gridPreview, filmstrip, single, compare }
     private let modes = NSSegmentedControl()
+    private let headerLine = ThemeHairline()
     private let counts = NSTextField(labelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let open = NSButton()
@@ -93,6 +100,7 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         flow.minimumLineSpacing = 6
         flow.sectionInset = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         grid.collectionViewLayout = flow
+        grid.backgroundColors = [.clear]
         grid.isSelectable = true
         grid.allowsMultipleSelection = true
         grid.allowsEmptySelection = false
@@ -102,8 +110,9 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let click = NSClickGestureRecognizer(target: self, action: #selector(doubleClick(_:)))
         click.numberOfClicksRequired = 2
         grid.addGestureRecognizer(click)
+        scroll.drawsBackground = false
         scroll.documentView = grid
-        for child in [modes, open, counts, scroll, preview, notice] as [NSView] { addSubview(child) }
+        for child in [modes, open, headerLine, counts, scroll, preview, notice] as [NSView] { addSubview(child) }
         display([], selection: .init(), message: "")
     }
 
@@ -112,10 +121,11 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        modes.frame = NSRect(x: 12, y: h - 40, width: 224, height: 30)
-        open.frame = NSRect(x: w - 164, y: h - 40, width: 152, height: 30)
-        counts.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: 20)
-        let area = NSRect(x: 8, y: 36, width: max(0, w - 16), height: max(0, h - 88))
+        modes.frame = NSRect(x: 16, y: h - 39, width: 224, height: 30)
+        open.frame = NSRect(x: w - 168, y: h - 39, width: 152, height: 30)
+        headerLine.frame = NSRect(x: 0, y: h - 48, width: w, height: 1)
+        counts.frame = NSRect(x: 12, y: 8, width: max(0, w - 24), height: 20)
+        let area = NSRect(x: 12, y: 34, width: max(0, w - 24), height: max(0, h - 90))
         notice.frame = NSRect(x: 28, y: area.midY - 50, width: max(0, area.width - 40), height: 100)
         switch mode {
         case .grid: scroll.frame = area

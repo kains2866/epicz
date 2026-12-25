@@ -233,6 +233,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.warning" = "Supprime les photos de Photos et des appareils synchronisés. Récupérez-les dans « Suppressions récentes » de Photos.";
 "cleanup.ui.hardlink" = "Lien physique";
 "cleanup.ui.progress" = "Originaux vérifiés %d · Vidéos ignorées %d · Indisponibles %d";
+"cleanup.ui.details" = "Détails";
 "cleanup.ui.crop" = "Recadrée";
 "cleanup.ui.color" = "Couleurs ajustées";
 "cleanup.ui.transform" = "Transformée";

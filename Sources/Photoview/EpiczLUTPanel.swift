@@ -55,7 +55,7 @@ final class EpiczLUTPanel: NSWindowController {
     var onApplyToPhoto: (() -> Void)? {
         didSet {
             applyPhoto.isHidden = onApplyToPhoto == nil
-            window?.contentMinSize.height = onApplyToPhoto == nil ? 295 : 345
+            window?.contentMinSize.height = onApplyToPhoto == nil ? 336 : 386
         }
     }
     private lazy var applyPhoto = NSButton(title: L10n.t("photoLibrary.edit.apply", "应用到当前照片"), target: self, action: #selector(applyToPhoto))
@@ -124,7 +124,11 @@ final class EpiczLUTPanel: NSWindowController {
     }
 
     private let popup = NSPopUpButton()
-    private let slider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let slider: GallerySlider = {
+        let control = GallerySlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+        control.configureTrack()
+        return control
+    }()
     private let percentage = NSTextField(labelWithString: "")
     private let presetName = NSTextField()
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -140,10 +144,12 @@ final class EpiczLUTPanel: NSWindowController {
 
     init(store: EpiczLUTStore? = nil) {
         self.store = store
-        let window = FilterWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+        let window = FilterWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 356),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
-        window.contentMinSize = NSSize(width: 400, height: 295)
+        window.contentMinSize = NSSize(width: 440, height: 336)
         window.title = L10n.t("lut.panel.title", "LUT 滤镜")
+        Theme.styleWindow(window)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         super.init(window: window)
         Self.panels.add(self)
@@ -171,7 +177,28 @@ final class EpiczLUTPanel: NSWindowController {
 
     private func build(in window: NSWindow) {
         guard let content = window.contentView else { return }
+
+        let heading = NSTextField(labelWithString: window.title)
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = .labelColor
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(heading)
+        let headerLine = ThemeHairline()
+        headerBar.addSubview(headerLine)
+        NSLayoutConstraint.activate([
+            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
+        ])
+
         let sourceLabel = NSTextField(labelWithString: L10n.t("lut.panel.source", "滤镜"))
+        sourceLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        sourceLabel.textColor = .secondaryLabelColor
         popup.setAccessibilityLabel(sourceLabel.stringValue)
         popup.target = self
         popup.action = #selector(selectChoice)
@@ -179,30 +206,73 @@ final class EpiczLUTPanel: NSWindowController {
         popup.cell?.lineBreakMode = .byTruncatingTail
 
         let intensityLabel = NSTextField(labelWithString: L10n.t("lut.panel.intensity", "强度"))
+        intensityLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        intensityLabel.textColor = .secondaryLabelColor
         slider.target = self
         slider.action = #selector(changeIntensity)
         slider.isContinuous = true
         slider.setAccessibilityLabel(intensityLabel.stringValue)
-        percentage.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        percentage.textColor = .secondaryLabelColor
+        percentage.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        percentage.textColor = .labelColor
         percentage.alignment = .right
-        percentage.widthAnchor.constraint(greaterThanOrEqualToConstant: 55).isActive = true
+        percentage.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         let intensity = NSStackView(views: [intensityLabel, slider, percentage])
         intensity.alignment = .centerY
-        intensity.spacing = 9
+        intensity.spacing = 10
+
+        let imports = NSStackView(views: [importButton, manage, NSView()])
+        imports.spacing = 8
+        manage.setAccessibilityLabel(L10n.t("lut.panel.manage", "管理 LUT"))
+
+        let filterDivider = ThemeHairline()
+        let filterCard = ThemeCardView()
+        let filterStack = NSStackView(views: [sourceLabel, popup, imports, filterDivider, intensity])
+        filterStack.orientation = .vertical
+        filterStack.alignment = .leading
+        filterStack.spacing = 9
+        filterStack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        filterStack.translatesAutoresizingMaskIntoConstraints = false
+        filterCard.addSubview(filterStack)
+        NSLayoutConstraint.activate([
+            filterStack.leadingAnchor.constraint(equalTo: filterCard.leadingAnchor),
+            filterStack.trailingAnchor.constraint(equalTo: filterCard.trailingAnchor),
+            filterStack.topAnchor.constraint(equalTo: filterCard.topAnchor),
+            filterStack.bottomAnchor.constraint(equalTo: filterCard.bottomAnchor),
+            popup.widthAnchor.constraint(equalTo: filterStack.widthAnchor, constant: -28),
+            imports.widthAnchor.constraint(equalTo: filterStack.widthAnchor, constant: -28),
+            filterDivider.widthAnchor.constraint(equalTo: filterStack.widthAnchor, constant: -28),
+            intensity.widthAnchor.constraint(equalTo: filterStack.widthAnchor, constant: -28),
+        ])
 
         let nameLabel = L10n.t("lut.panel.presetName", "预设名称")
         presetName.placeholderString = nameLabel
         presetName.setAccessibilityLabel(nameLabel)
         presetName.isEditable = true
         presetName.usesSingleLineMode = true
-        let actions = NSStackView(views: [saveButton, renameButton, deleteButton])
+        let actions = NSStackView(views: [saveButton, renameButton, deleteButton, NSView()])
         actions.spacing = 8
+        let presetCard = ThemeCardView()
+        let presetStack = NSStackView(views: [presetName, actions])
+        presetStack.orientation = .vertical
+        presetStack.alignment = .leading
+        presetStack.spacing = 9
+        presetStack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        presetStack.translatesAutoresizingMaskIntoConstraints = false
+        presetCard.addSubview(presetStack)
+        NSLayoutConstraint.activate([
+            presetStack.leadingAnchor.constraint(equalTo: presetCard.leadingAnchor),
+            presetStack.trailingAnchor.constraint(equalTo: presetCard.trailingAnchor),
+            presetStack.topAnchor.constraint(equalTo: presetCard.topAnchor),
+            presetStack.bottomAnchor.constraint(equalTo: presetCard.bottomAnchor),
+            presetName.widthAnchor.constraint(equalTo: presetStack.widthAnchor, constant: -28),
+            actions.widthAnchor.constraint(equalTo: presetStack.widthAnchor, constant: -28),
+        ])
 
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
         status.maximumNumberOfLines = 0
         let statusRow = NSStackView(views: [spinner, status])
         statusRow.alignment = .top
@@ -211,25 +281,26 @@ final class EpiczLUTPanel: NSWindowController {
         spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         applyPhoto.isHidden = true
-        let imports = NSStackView(views: [importButton, manage])
-        manage.setAccessibilityLabel(L10n.t("lut.panel.manage", "管理 LUT"))
-        let stack = NSStackView(views: [sourceLabel, popup, imports, intensity, applyPhoto, presetName, actions, statusRow])
+        applyPhoto.bezelStyle = .rounded
+        applyPhoto.keyEquivalent = "\r"
+
+        let stack = NSStackView(views: [filterCard, presetCard, applyPhoto, statusRow])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.setCustomSpacing(14, after: imports)
-        stack.setCustomSpacing(14, after: intensity)
-        stack.setCustomSpacing(14, after: actions)
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(headerBar)
         content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
-            popup.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            intensity.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            presetName.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            headerBar.topAnchor.constraint(equalTo: content.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -14),
+            filterCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            presetCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
             statusRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
         window.initialFirstResponder = popup

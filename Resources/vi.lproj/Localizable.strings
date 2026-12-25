@@ -233,6 +233,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.warning" = "Xóa khỏi ứng dụng Ảnh và các thiết bị đồng bộ. Có thể khôi phục trong mục Đã xóa gần đây của Ảnh.";
 "cleanup.ui.hardlink" = "Liên kết cứng";
 "cleanup.ui.progress" = "Đã xác minh bản gốc %d · Video đã bỏ qua %d · Không khả dụng %d";
+"cleanup.ui.details" = "Chi tiết";
 "cleanup.ui.crop" = "Đã cắt";
 "cleanup.ui.color" = "Đã chỉnh màu";
 "cleanup.ui.transform" = "Đã biến đổi";

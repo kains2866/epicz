@@ -233,6 +233,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.warning" = "Apaga do app Fotos e dos dispositivos sincronizados. Recupere em “Apagados” no app Fotos.";
 "cleanup.ui.hardlink" = "Link físico";
 "cleanup.ui.progress" = "Originais verificados %d · Vídeos pulados %d · Indisponíveis %d";
+"cleanup.ui.details" = "Detalhes";
 "cleanup.ui.crop" = "Recortada";
 "cleanup.ui.color" = "Cor ajustada";
 "cleanup.ui.transform" = "Transformada";

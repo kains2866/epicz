@@ -12,19 +12,41 @@ final class TrashHelpWindowController: NSWindowController {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 620),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = L10n.t("trashhelp.title", "找回删掉的照片")
+        Theme.styleWindow(w)
+        w.isMovableByWindowBackground = true
         w.isReleasedWhenClosed = false
         super.init(window: w)
+
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        let heading = NSTextField(labelWithString: w.title)
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = .labelColor
+        heading.translatesAutoresizingMaskIntoConstraints = false
+        let headerLine = ThemeHairline()
+        headerBar.addSubview(heading)
+        headerBar.addSubview(headerLine)
 
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
+        container.addSubview(headerBar)
         container.addSubview(stack)
         NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: container.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 22),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -22),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 20),
+            stack.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 18),
         ])
         w.contentView = container
     }
@@ -76,7 +98,7 @@ final class TrashHelpWindowController: NSWindowController {
         stack.addArrangedSubview(browse)
 
         if let w = window {
-            w.setContentSize(NSSize(width: 580, height: stack.fittingSize.height + 40))
+            w.setContentSize(NSSize(width: 580, height: stack.fittingSize.height + 84))
         }
     }
 
