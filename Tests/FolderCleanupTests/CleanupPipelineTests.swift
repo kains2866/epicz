@@ -1105,5 +1105,48 @@ import XCTest
         XCTAssertTrue(sawCompare)
         XCTAssertTrue(run.snapshotPersisted)
     }
+
+    func testUnresolvedCloudDigestsDoNotTriggerVisualCompareOrRewriteSnapshot() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        var identityChecks = 0
+        library.identity = { _ in
+            identityChecks += 1
+            return nil
+        }
+        let first = FakeAssets(count: 2, modificationDate: stamp)
+        first.cleanupHistory = history(1)
+        _ = try await scan(library, first, index: index)
+
+        let ticketBefore = await index.begin(namespace: "photos:fixture")
+        let rawBefore = try await index.snapshot(ticket: ticketBefore)
+        let beforeSnapshot = try XCTUnwrap(rawBefore)
+        await index.end(ticketBefore)
+
+        identityChecks = 0
+        let readsBefore = library.cleanupReads.count
+        let next = FakeAssets(count: 2, modificationDate: stamp)
+        next.cleanupHistory = CleanupHistory(scope: "all", libraryIdentifier: "fixture", token: Data([2]), delta: { old in
+            old == Data([2]) ? CleanupDelta() : CleanupDelta(updated: ["0", "1"])
+        }, isCurrent: { true })
+        let run = CleanupRun(.photos(library, next, "Test", nil, false), full: false, index: index)
+        var events = [String]()
+        run.debugEvent = { events.append($0) }
+        run.start()
+        try await waitUntil { run.finished }
+
+        XCTAssertTrue(run.snapshotPersisted)
+        XCTAssertEqual(identityChecks, 2, "unresolved digests should still check whether originals became locally available")
+        XCTAssertEqual(library.cleanupReads.count, readsBefore, "unchanged assets must not re-read PHAssetResource")
+        XCTAssertFalse(events.contains("snapshotQueries"))
+        XCTAssertFalse(events.contains("snapshotCompare"))
+
+        let ticketAfter = await index.begin(namespace: "photos:fixture")
+        let rawAfter = try await index.snapshot(ticket: ticketAfter)
+        let afterSnapshot = try XCTUnwrap(rawAfter)
+        await index.end(ticketAfter)
+        XCTAssertEqual(afterSnapshot.token, Data([2]))
+        XCTAssertEqual(afterSnapshot.contents, beforeSnapshot.contents)
+    }
 }
 #endif

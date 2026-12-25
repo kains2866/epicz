@@ -1809,7 +1809,7 @@ private final class CleanupPanel: NSWindow {
     private var detached = false
     private var retainUntilClose: CleanupWindowController?
     private var returningBackgroundRun: CleanupRun? {
-        guard showsBackgroundProgress, !stale, !changed, let run, !run.isFullVerification,
+        guard showsBackgroundProgress, (!stale || refreshingLibrary), !changed, let run, !run.isFullVerification,
               !run.stopped, run.valid, run.historyCurrent else { return nil }
         return run
     }

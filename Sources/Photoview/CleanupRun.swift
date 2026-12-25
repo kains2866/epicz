@@ -652,6 +652,7 @@ extension CleanupRun {
 #endif
         let prefix = namespace + ":"
         let next: CleanupSavedLibrary
+        var reusedContents: Data?
         if let previous, previous.scope == scope,
            let delta = await history.delta(previous.token),
            let saved = await CleanupSavedLibrary.decode(previous.contents, prefix: prefix),
@@ -663,6 +664,7 @@ extension CleanupRun {
                 return
             }
             next = updated
+            if !restoring { reusedContents = previous.contents }
             reportSync(.syncSaving)
         } else {
             syncProgress = nil
@@ -692,7 +694,12 @@ extension CleanupRun {
 #if DEBUG
             debugEvent?("snapshotWriteStart")
 #endif
-            let data = try await next.encoded()
+            let data: Data
+            if let reusedContents {
+                data = reusedContents
+            } else {
+                data = try await next.encoded()
+            }
 #if DEBUG
             debugEvent?("snapshotEncoded")
 #endif
@@ -785,8 +792,10 @@ extension CleanupRun {
             pendingItems = active
         }
         let effectiveChanges = skippedUpdates.isEmpty ? changes : changes.subtracting(skippedUpdates)
-        var dirty = Set(effectiveChanges.map { prefix + $0 })
-        for (id, entry) in saved.entries where entry.retryPair { dirty.insert(id) }
+        let changeDirty = Set(effectiveChanges.map { prefix + $0 })
+        var retryPairs = Set<String>()
+        for (id, entry) in saved.entries where entry.retryPair { retryPairs.insert(id) }
+        var dirty = changeDirty.union(retryPairs)
         dirty.formUnion(before.needsDigest)
         refreshedCount = skippedUpdates.isEmpty ? changed.count : changed.subtracting(skippedUpdates).count
         if dirty.isEmpty && nextIDs == saved.ids {
@@ -862,6 +871,7 @@ extension CleanupRun {
         } else {
             after = await project(next)
         }
+        var resolvedDigests = Set<String>()
         if !after.needsDigest.isEmpty {
             reportSync(.syncOriginals, 0, after.needsDigest.count)
             for (offset, id) in after.needsDigest.enumerated() {
@@ -871,20 +881,30 @@ extension CleanupRun {
                 if let data = await load(id: cacheID, version: photo.key.version, lease: lease), data.count == 64,
                    let digest = String(data: data, encoding: .utf8), digest.allSatisfy(\.isHexDigit) {
                     next.entries[id]?.digest = digest
+                    resolvedDigests.insert(id)
                 } else if let digest = await provider.reviewIdentity(for: asset)?.stableDigest {
                     next.entries[id]?.digest = digest
+                    resolvedDigests.insert(id)
                     pending.append(.init(id: cacheID, version: photo.key.version, data: Data(digest.utf8)))
                 }
                 reportSync(.syncOriginals, offset + 1, after.needsDigest.count)
             }
-            reportSync(.syncPreparing)
-            after = await project(next)
+            if !resolvedDigests.isEmpty {
+                reportSync(.syncPreparing)
+                after = await project(next)
+            }
+        }
+        let queryDirty = changeDirty.union(retryPairs).union(resolvedDigests)
+        if queryDirty.isEmpty && next.ids == saved.ids {
+            restoring = false
+            adopt(before, matches: saved.matches)
+            return saved
         }
 #if DEBUG
         debugEvent?("snapshotQueries")
 #endif
         guard await ready(), activeLease === lease,
-              let queries = await next.queries(previous: saved, before: before, after: after, changed: dirty) else { return nil }
+              let queries = await next.queries(previous: saved, before: before, after: after, changed: queryDirty) else { return nil }
         guard await compareChanges(queries, library: &next, after: after, lease: lease) else { return nil }
         return next
     }

@@ -276,10 +276,67 @@ import XCTest
         XCTAssertTrue(window.run?.snapshotPersisted == true)
     }
 
+    func testBackgroundScannerAutomaticallyRecoversAfterChangeCooldown() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(30))
+        scanner.start(after: .zero)
+        for attempt in 1...5 {
+            try await waitUntil("stale load attempt \(attempt)") { library.loads.count == attempt }
+            let stale = FakeAssets(count: 1, modificationDate: Date(timeIntervalSince1970: 42))
+            stale.cleanupHistory = CleanupHistory(scope: "all:\(sort.key.rawValue):reverse",
+                libraryIdentifier: library.identifier, token: Data([UInt8(attempt)]),
+                changes: { _ in [] }, isCurrent: { false })
+            library.loads.last?.finish([], stale)
+        }
+        try await waitUntil("background enters cooldown") {
+            scanner.statusText == cleanupText("backgroundHistoryUnavailable") && scanner.run == nil
+        }
+
+        try await waitUntil("background automatically retries after cooldown") { library.loads.count == 6 }
+        let current = assets(for: library)
+        library.loads.last?.finish([], current)
+        try await waitUntil("recovered background scan completes") {
+            scanner.statusText == cleanupText("backgroundReady") && scanner.run == nil
+        }
+        let ticket = await scanner.index.begin(namespace: "photos:\(library.identifier)")
+        let saved = try await scanner.index.snapshot(ticket: ticket)
+        await scanner.index.end(ticket)
+        XCTAssertEqual(saved?.token, try XCTUnwrap(current.cleanupHistory).token)
+    }
+
+    func testOpeningWindowWithLaggingAllPhotosStillTakesFreshBackgroundRun() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        library.holdFilename = true
+        let scanner = try makeScanner(library)
+        defer { library.releaseFilename() }
+        scanner.start(after: .zero)
+        try await supplyAssets(assets(for: library), to: library)
+        try await waitUntil("background scan waiting for its asset") { library.pendingFilename != nil }
+        let background = try XCTUnwrap(scanner.run)
+
+        let lagging = FakeAssets(count: 1, modificationDate: Date(timeIntervalSince1970: 42))
+        lagging.cleanupHistory = CleanupHistory(scope: "all:\(sort.key.rawValue):reverse",
+            libraryIdentifier: library.identifier, token: Data([0]),
+            changes: { _ in [] }, isCurrent: { false })
+        let (parent, window) = makeWindow(.photos(library, lagging, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        window.present()
+        try await waitUntil("window adopts the newer background run") { window.run != nil }
+        XCTAssertTrue(window.run === background)
+        XCTAssertNil(scanner.run)
+        XCTAssertFalse(background.stopped)
+        library.releaseFilename()
+        try await waitUntil("adopted run finishes") { background.finished }
+        XCTAssertTrue(background.snapshotPersisted)
+    }
+
     private func makeScanner(_ library: Library,
                              enabled: @escaping @MainActor () -> Bool = { true },
                              providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
                              availabilityRetryDelay: Duration = .seconds(1),
+                             changeRecoveryDelay: Duration = .seconds(60),
                              onRoot: (URL) -> Void = { _ in }) throws -> CleanupBackgroundScanner {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         onRoot(root)
@@ -289,7 +346,8 @@ import XCTest
         let scanner = CleanupBackgroundScanner(provider: providerFactory == nil ? library : nil,
                                                providerFactory: providerFactory, index: index, enabled: enabled,
                                                retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1),
-                                               availabilityRetryDelay: availabilityRetryDelay)
+                                               availabilityRetryDelay: availabilityRetryDelay,
+                                               changeRecoveryDelay: changeRecoveryDelay)
         addTeardownBlock {
             await Self.stop(scanner)
             try FileManager.default.removeItem(at: root)

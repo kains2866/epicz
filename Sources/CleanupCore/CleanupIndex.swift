@@ -268,8 +268,13 @@ public actor CleanupIndex {
             try db.transaction {
                 guard try self.snapshot(ticket: ticket) == previous else { return }
                 try db.recordAccess(ticket.namespace, at: now())
-                try db.run("INSERT OR REPLACE INTO snapshots(source, scope, token, contents) VALUES (?,?,?,?)",
-                           [.text(ticket.namespace), .text(snapshot.scope), .bytes(snapshot.token), .bytes(snapshot.contents)])
+                if let previous, snapshot.scope == previous.scope, snapshot.contents == previous.contents {
+                    try db.run("UPDATE snapshots SET token=? WHERE source=?",
+                               [.bytes(snapshot.token), .text(ticket.namespace)])
+                } else {
+                    try db.run("INSERT OR REPLACE INTO snapshots(source, scope, token, contents) VALUES (?,?,?,?)",
+                               [.text(ticket.namespace), .text(snapshot.scope), .bytes(snapshot.token), .bytes(snapshot.contents)])
+                }
                 try Task.checkCancellation()
                 published = true
             }
