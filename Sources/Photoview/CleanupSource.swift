@@ -47,8 +47,10 @@ func cleanupText(_ key: String) -> String { L10n.t("cleanup.ui." + key, key) }
         }
     }
     var scanCount: Int {
-        if case .photos(_, let assets, _, _, _) = self { return assets.photoCount }
-        return count
+        switch self {
+        case .folder(let folder): return folder.cleanupUnits().count
+        case .photos(_, let assets, _, _, _): return assets.photoCount
+        }
     }
     var provider: SystemLibraryProviding? {
         if case .photos(let provider, _, _, _, _) = self { return provider }

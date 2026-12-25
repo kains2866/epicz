@@ -275,6 +275,64 @@ import XCTest
         XCTAssertEqual(passes.last?.phase, .syncSaving)
     }
 
+    func testSnapshotFallbackKeepsPhotoCountStableWithVideos() async throws {
+        let (_, index) = try fixture()
+        let library = try provider()
+        let first = FakeAssets(count: 3, modificationDate: stamp)
+        first.cleanupHistory = history(1)
+        _ = try await scan(library, first, index: index)
+        let photos = FakeAssets(count: 5, modificationDate: stamp)
+        let video = LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 4))
+        let items = (0..<5).map { photos.item(at: $0) } + [video]
+        let base = OrderedAssets(items, history(2, changes: ["3", "4", "v"]))
+        let assets = MismatchedAssets(base: base)
+        let source = CleanupSource.photos(library, assets, "Test", nil, false)
+        let run = CleanupRun(source, full: false, index: index)
+        _ = NSApplication.shared
+        let parent = NSWindow()
+        let controller = CleanupWindowController(parent: parent, source: source) { _ in }
+        var sawPreview = false
+        var sawFallbackReset = false
+        XCTAssertEqual(controller.debugScopeText, "Test (5)")
+        run.update = { [weak run] _ in
+            guard let run else { return }
+            controller.updateProgress(run)
+            XCTAssertEqual(run.total, 5)
+            XCTAssertEqual(controller.debugScopeText, "Test (5)")
+            if run.restoring { sawPreview = true }
+            if sawPreview && run.enumerating && run.completed == 0 { sawFallbackReset = true }
+        }
+        run.start()
+        await run.waitForCompletion()
+        XCTAssertTrue(run.finished)
+        XCTAssertTrue(sawPreview)
+        XCTAssertTrue(sawFallbackReset)
+        XCTAssertTrue(run.enumerating)
+        XCTAssertEqual(run.total, 5)
+        XCTAssertEqual(run.completed, 5)
+        XCTAssertEqual(run.session.skippedVideos, 1)
+        XCTAssertEqual(controller.debugScopeText, "Test (5)")
+    }
+
+    func testFilteredAndSearchAssetsCachePhotoCountWithoutExtraReads() throws {
+        let items = [
+            LibraryImageItem(id: "0", pixelSize: CGSize(width: 100, height: 100), modificationDate: stamp, nativeRating: 3),
+            LibraryImageItem(id: "1", pixelSize: CGSize(width: 100, height: 100), modificationDate: stamp),
+            LibraryImageItem(id: "2", pixelSize: CGSize(width: 100, height: 100), modificationDate: stamp, nativeRating: 4),
+            LibraryImageItem(id: "v", pixelSize: .zero, modificationDate: stamp, media: .video(duration: 4), nativeRating: 5),
+        ]
+        let base = OrderedAssets(items, history(1))
+        let filtered = try XCTUnwrap(LibraryFilteredAssets(base: base, filter: .init(minRating: 1), state: .init()))
+        let readsAfterInit = base.reads.count
+        XCTAssertEqual(filtered.count, 3)
+        XCTAssertEqual(filtered.photoCount, 2)
+        XCTAssertEqual(base.reads.count, readsAfterInit)
+
+        let search = LibrarySearchFilter([items[0], items[3], items[2]])
+        XCTAssertEqual(search.count, 3)
+        XCTAssertEqual(search.photoCount, 2)
+    }
+
     func testUnchangedPhotosDoNotWalkAssetsAfterReopen() async throws {
         let (_, index) = try fixture()
         let library = try provider()
@@ -477,6 +535,17 @@ import XCTest
         func index(of id: String) -> Int? {
             lookups.append(id)
             return items.firstIndex { $0.id == id }
+        }
+    }
+
+    private struct MismatchedAssets: LibraryAssets {
+        let base: OrderedAssets
+        var count: Int { base.count }
+        var photoCount: Int { base.photoCount }
+        var cleanupHistory: CleanupHistory? { base.cleanupHistory }
+        func item(at index: Int) -> LibraryImageItem { base.item(at: index) }
+        func index(of id: String) -> Int? {
+            base.index(of: id == "3" ? "4" : id == "4" ? "3" : id)
         }
     }
 
