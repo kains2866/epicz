@@ -791,8 +791,12 @@ import PhotoKitProtocolCore
         let priorReads = removing.requests.count
         removing.analysisResult = nil
         acceptFakeDeletion()
-        await waitForChange { removing.requests.count > priorReads }
-        let suspendedReads = removing.requests.dropFirst(priorReads)
+        await waitForChange {
+            removing.requests.dropFirst(priorReads).contains { $0.size.width == CleanupScanner.analysisMaxPixel }
+        }
+        let suspendedReads = removing.requests.dropFirst(priorReads).filter {
+            $0.size.width == CleanupScanner.analysisMaxPixel
+        }
         guard let deletionContent = deletion.window?.contentView else { return 1 }
         let deletionButtons = descendants(deletionContent).compactMap { $0 as? NSButton }
         let cancelCheck = deletionButtons.first { $0.identifier?.rawValue == "cleanup.cancelVerification" }
