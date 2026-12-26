@@ -89,21 +89,44 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     func configureForLibrary(onExit: @escaping () -> Void, onEscape: @escaping () -> Void) {
         onLibraryEscape = onEscape
         onLibraryExit = onExit
+
+        searchField.controlSize = .regular
+        searchField.isBezeled = false
+        searchField.drawsBackground = false
+        searchField.focusRingType = .none
+        searchField.font = .systemFont(ofSize: 12.5)
+        searchField.wantsLayer = true
+        searchField.layer?.cornerRadius = Self.hudInnerRadius
+        searchField.layer?.cornerCurve = .continuous
+        searchField.layer?.borderWidth = 1
+        (searchField.cell as? SearchFieldCell)?.onFocusChange = { [weak self] focused in
+            self?.updateSearchFieldBorder(focused: focused)
+        }
+        updateSearchFieldBorder(focused: false)
+
         exitButton.title = L10n.t("photoSearch.exit", "退出搜索")
         exitButton.identifier = NSUserInterfaceItemIdentifier("photoSearch.exit")
-        exitButton.bezelStyle = .rounded
-        exitButton.controlSize = .small
+        exitButton.configureForHUD(cornerRadius: Self.hudInnerRadius, height: Self.hudControlHeight)
         exitButton.target = self
         exitButton.action = #selector(exitLibrarySearch)
 
+        cancelButton.configureForHUD(cornerRadius: Self.hudInnerRadius, height: Self.hudControlHeight)
+
         compactMode.controlSize = modeControl.controlSize
-        compactMode.bezelStyle = .rounded
+        compactMode.isBordered = false
+        (compactMode.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         compactMode.imagePosition = .imageOnly
+        compactMode.contentTintColor = .labelColor
+        compactMode.wantsLayer = true
+        compactMode.layer?.cornerRadius = Self.hudInnerRadius
+        compactMode.layer?.cornerCurve = .continuous
+        Theme.paint(compactMode, background: Theme.overlay(0.09))
         // A pull-down uses its first item as the visible icon and keeps the
         // localized choices (including their checkmark) in the native menu.
         let modeTitle = modeControl.accessibilityLabel() ?? ""
         compactMode.addItem(withTitle: modeTitle)
-        compactMode.item(at: 0)?.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: modeTitle)
+        compactMode.item(at: 0)?.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: modeTitle)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
         for index in 0..<modeControl.segmentCount {
             compactMode.addItem(withTitle: modeControl.label(forSegment: index) ?? "")
             let item = compactMode.lastItem
@@ -131,25 +154,28 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
         modeControl.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         cancelButton.title = stopTitle
-        libraryExitWidth = exitButton.intrinsicContentSize.width
-        let clear = NSButton(title: clearTitle, target: nil, action: nil)
-        clear.controlSize = cancelButton.controlSize
-        libraryActionWidth = max(clear.intrinsicContentSize.width, cancelButton.intrinsicContentSize.width, nextBatchButton.intrinsicContentSize.width)
+        libraryExitWidth = exitButton.hudTextWidth(for: exitButton.title)
+        libraryActionWidth = max(
+            cancelButton.hudTextWidth(for: clearTitle),
+            cancelButton.hudTextWidth(for: stopTitle),
+            cancelButton.hudTextWidth(for: nextBatchButton.title)
+        )
         actionWidth.constant = libraryActionWidth
+        exitWidth.constant = libraryExitWidth
         NSLayoutConstraint.activate([
             actionWidth,
+            exitWidth,
+            searchField.heightAnchor.constraint(equalToConstant: Self.hudControlHeight),
             compactMode.widthAnchor.constraint(equalToConstant: Self.compactModeWidth),
+            compactMode.heightAnchor.constraint(equalToConstant: Self.hudControlHeight),
         ])
         Theme.paint(self, background: .clear, border: .clear)
         layer?.borderWidth = 0
-        statusLabel.appearance = NSAppearance(named: .darkAqua)
-        statusLabel.wantsLayer = true
-        statusLabel.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
-        statusLabel.layer?.cornerRadius = 4
-        // Auto Layout aligns the bezel, while the AppKit control frame also includes
-        // the focus ring. Keep that entire frame inside the clipped search slot.
-        controlsRowInsets[0].constant = 6
-        controlsRowInsets[1].constant = -6
+        // 5pt uniform inset + 6pt inner radius = exact 11pt concentric outer HUD radius.
+        controlsTop.constant = Self.hudInset
+        compactBottom.constant = Self.hudInset
+        controlsRowInsets[0].constant = Self.hudInset
+        controlsRowInsets[1].constant = -Self.hudInset
         modeControl.wantsLayer = true
         compactMode.wantsLayer = true
         let fieldMinimum = searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.libraryFieldMinimum)
@@ -160,18 +186,18 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     // Reserve space for the running and completed states before selecting a row, so
     // progress and the transition from Stop to Next Batch cannot relocate the bar.
-    func libraryMinimumWidth(compactMode: Bool, matchCapacity: Int) -> CGFloat {
+    func libraryMinimumWidth(compactMode: Bool, iconActions: Bool = false, matchCapacity: Int) -> CGFloat {
         // Keep the baseline allowance for a full Photos batch even before a scope loads.
         let capacity = max(matchCapacity, 2_000)
         let running = [Status.searching(processed: 0, total: 0, matches: 0),
                        .searching(processed: 0, total: capacity, matches: capacity)]
         let runningWidth = running.map {
-            libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: true, spinning: true)
+            libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: true, spinning: true, iconActions: iconActions)
         }.max() ?? 0
         let finishedWidth = libraryWidth(for: Status.finished(matches: capacity).toolbarText,
-                                         compactMode: compactMode, action: true, spinning: false)
+                                         compactMode: compactMode, action: true, spinning: false, iconActions: iconActions)
         let restingWidth = [Status.stopped(matches: capacity), .cancelled, .failed()]
-            .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false) }.max() ?? 0
+            .map { libraryWidth(for: $0.toolbarText, compactMode: compactMode, action: false, spinning: false, iconActions: iconActions) }.max() ?? 0
         return ceil(max(runningWidth, finishedWidth, restingWidth))
     }
 
@@ -181,7 +207,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         // fits. Pick the controls once for this width, independent of progress.
         func minimum(compact: Bool) -> CGFloat {
             let capacity = max(matchCapacity, 2_000)
-            let minimum = libraryMinimumWidth(compactMode: compact, matchCapacity: capacity)
+            let minimum = libraryMinimumWidth(compactMode: compact, iconActions: false, matchCapacity: capacity)
             let matches = Status.finished(matches: capacity).toolbarText
             let suffix = onNextBatch == nil ? "" : " · 1–\(capacity.formatted())…"
             let running = libraryWidth(for: matches + suffix, compactMode: compact, action: true, spinning: true)
@@ -193,9 +219,11 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         let useIcons = floating || width < minimum(compact: true)
         if useIcons != compactActions {
             compactActions = useIcons
-            controlsRow.spacing = useIcons ? 4 : 8
-            actionWidth.constant = useIcons ? 36 : libraryActionWidth
-            exitButton.image = useIcons ? NSImage(systemSymbolName: "xmark", accessibilityDescription: nil) : nil
+            controlsRow.spacing = useIcons ? 4 : 6
+            actionWidth.constant = useIcons ? Self.compactIconWidth : libraryActionWidth
+            exitWidth.constant = useIcons ? Self.compactIconWidth : libraryExitWidth
+            exitButton.image = useIcons ? NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11.5, weight: .semibold)) : nil
             exitButton.imagePosition = useIcons ? .imageOnly : .noImage
             exitButton.toolTip = exitButton.title
             exitButton.setAccessibilityLabel(exitButton.title)
@@ -217,14 +245,15 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private func libraryWidth(for text: String, compactMode: Bool, action: Bool, spinning: Bool,
                               iconActions: Bool = false) -> CGFloat {
         let modeWidth = compactMode ? Self.compactModeWidth : modeControl.intrinsicContentSize.width
-        var widths = [Self.libraryFieldMinimum, modeWidth, iconActions ? exitButton.intrinsicContentSize.width : libraryExitWidth]
+        var widths = [Self.libraryFieldMinimum, modeWidth, iconActions ? Self.compactIconWidth : libraryExitWidth]
         if !text.isEmpty, let cell = statusLabel.cell?.copy() as? NSCell {
             cell.stringValue = text
             widths.append(ceil(cell.cellSize.width) + 2)
         }
-        if action { widths.append(iconActions ? actionWidth.constant : libraryActionWidth) }
+        if action { widths.append(iconActions ? Self.compactIconWidth : libraryActionWidth) }
         if spinning { widths.append(16) }
-        return widths.reduce(0, +) + CGFloat(widths.count - 1) * (iconActions ? 4 : 8) + 12
+        let spacing: CGFloat = iconActions ? 4 : 6
+        return widths.reduce(0, +) + CGFloat(widths.count - 1) * spacing + Self.hudInset * 2
     }
     /// Index coverage for scopes with unavailable or unexamined items.
     var statusSuffix: String = "" {
@@ -240,9 +269,9 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private let modeControl = NSSegmentedControl()
     private let spinner = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let cancelButton = NSButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
+    private let cancelButton = SearchHUDButton(title: L10n.t("alert.cancel", "取消"), target: nil, action: nil)
     private let nextBatchButton = NSButton()
-    private let exitButton = NSButton()
+    private let exitButton = SearchHUDButton()
     private let compactMode = NSPopUpButton(frame: .zero, pullsDown: true)
     private var onLibraryEscape: (() -> Void)?
     private var onLibraryExit: (() -> Void)?
@@ -253,9 +282,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     private var libraryActionWidth: CGFloat = 0
     private var libraryExitWidth: CGFloat = 0
     private lazy var actionWidth = cancelButton.widthAnchor.constraint(equalToConstant: 0)
+    private lazy var exitWidth = exitButton.widthAnchor.constraint(equalToConstant: 0)
     private var compactActions = false
     private static let libraryFieldMinimum: CGFloat = 96
-    private static let compactModeWidth: CGFloat = 36
+    private static let compactModeWidth: CGFloat = 28
+    private static let compactIconWidth: CGFloat = 24
+    private static let hudControlHeight: CGFloat = 24
+    private static let hudInset: CGFloat = 5
+    private static let hudInnerRadius: CGFloat = 6
     private lazy var stopTitle = L10n.t("photoSearch.stop", "停止搜索")
     private lazy var clearTitle = L10n.t("photoSearch.clear", "清除筛选")
     private lazy var limitedOCRHelp = PhotoSearchVision.usesLimitedOCR
@@ -281,6 +315,17 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         Theme.refresh(self)
+        if onLibraryExit != nil {
+            Theme.refresh(compactMode)
+            updateSearchFieldBorder(focused: fieldEditor != nil)
+        }
+    }
+
+    private func updateSearchFieldBorder(focused: Bool) {
+        guard onLibraryExit != nil else { return }
+        Theme.paint(searchField,
+                    background: Theme.overlay(focused ? 0.11 : 0.085),
+                    border: focused ? NSColor.controlAccentColor.withAlphaComponent(0.8) : Theme.overlay(0.14))
     }
 
     override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
@@ -336,6 +381,14 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
 
     override func cancelOperation(_ sender: Any?) {
         if !handleEscape() { super.cancelOperation(sender) }
+    }
+
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        updateSearchFieldBorder(focused: true)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        updateSearchFieldBorder(focused: false)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -441,7 +494,8 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         }
         cancelButton.title = clear ? clearTitle : (isNext ? nextBatchButton.title : stopTitle)
         let symbol = clear ? "clear" : (isNext ? "forward.end" : "stop.fill")
-        cancelButton.image = compactActions ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
+        cancelButton.image = compactActions ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium)) : nil
         cancelButton.imagePosition = compactActions ? .imageOnly : .noImage
         cancelButton.toolTip = isNext ? nextBatchButton.toolTip : cancelButton.title
         cancelButton.setAccessibilityHelp(isNext ? Self.nextBatchHelp : nil)
@@ -591,7 +645,7 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
         if case .failed = status {
             statusLabel.textColor = .systemRed
         } else {
-            statusLabel.textColor = onLibraryExit == nil ? .secondaryLabelColor : .white
+            statusLabel.textColor = onLibraryExit == nil ? .secondaryLabelColor : .labelColor
         }
 
         let isSearching = status.isSearching
@@ -623,21 +677,126 @@ final class EpiczPhotoSearchBar: NSView, NSSearchFieldDelegate {
     }
 }
 
+private final class SearchHUDButton: NSButton {
+    private var hudStyled = false
+    private var hudHeight: CGFloat = 24
+    private var trackingArea: NSTrackingArea?
+
+    override var acceptsFirstResponder: Bool { isEnabled && !refusesFirstResponder }
+
+    override var intrinsicContentSize: NSSize {
+        guard hudStyled else { return super.intrinsicContentSize }
+        if imagePosition == .imageOnly { return NSSize(width: hudHeight, height: hudHeight) }
+        return NSSize(width: hudTextWidth(for: title), height: hudHeight)
+    }
+
+    func hudTextWidth(for text: String) -> CGFloat {
+        let font = self.font ?? .systemFont(ofSize: 11.5, weight: .medium)
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        return max(hudHeight, textWidth + 18)
+    }
+
+    func configureForHUD(cornerRadius: CGFloat, height: CGFloat) {
+        hudStyled = true
+        hudHeight = height
+        isBordered = false
+        font = .systemFont(ofSize: 11.5, weight: .medium)
+        contentTintColor = .labelColor
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        Theme.paint(self, background: Theme.overlay(0.09))
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if hudStyled, isEnabled, [36, 49, 76].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { performClick(nil) }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if hudStyled { Theme.refresh(self) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hudStyled else { return }
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if hudStyled { Theme.paint(self, background: Theme.overlay(0.16)) }
+        super.mouseEntered(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hudStyled { Theme.paint(self, background: Theme.overlay(0.09)) }
+        super.mouseExited(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if hudStyled { Theme.paint(self, background: Theme.overlay(0.24)) }
+        super.mouseDown(with: event)
+        if hudStyled {
+            let inside = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+            Theme.paint(self, background: Theme.overlay(inside ? 0.16 : 0.09))
+        }
+    }
+}
+
 private final class SearchFieldCell: NSSearchFieldCell {
+    var onFocusChange: ((Bool) -> Void)? {
+        didSet { editor.onFocusChange = onFocusChange }
+    }
     private lazy var editor: SearchFieldEditor = {
         let editor = SearchFieldEditor()
         editor.isFieldEditor = true
+        editor.onFocusChange = onFocusChange
         return editor
     }()
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
-        editor
+        editor.textContainerInset = isBezeled ? .zero : NSSize(width: 0, height: 3)
+        return editor
+    }
+
+    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
+        let base = super.searchButtonRect(forBounds: rect)
+        guard !isBezeled else { return base }
+        return NSRect(x: rect.minX + 6, y: floor(rect.minY + (rect.height - base.height) / 2), width: base.width, height: base.height)
+    }
+
+    override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
+        let base = super.cancelButtonRect(forBounds: rect)
+        guard !isBezeled else { return base }
+        return NSRect(x: rect.maxX - base.width - 5, y: floor(rect.minY + (rect.height - base.height) / 2), width: base.width, height: base.height)
     }
 }
 
 private final class SearchFieldEditor: NSTextView {
     private var startedKeyWithMarkedText = false
+    var onFocusChange: ((Bool) -> Void)?
     var isComposing: Bool { startedKeyWithMarkedText || hasMarkedText() }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
+    }
 
     override func keyDown(with event: NSEvent) {
         startedKeyWithMarkedText = hasMarkedText()
