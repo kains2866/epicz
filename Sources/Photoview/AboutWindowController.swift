@@ -15,6 +15,7 @@ import AppKit
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.t("menu.about", "关于 Flipic")
         Theme.styleWindow(window)
+        window.minSize = NSSize(width: 420, height: 360)
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
 
@@ -50,6 +51,7 @@ import AppKit
             feedback.translatesAutoresizingMaskIntoConstraints = false
             headerBar.addSubview(feedback)
             NSLayoutConstraint.activate([
+                heading.trailingAnchor.constraint(lessThanOrEqualTo: feedback.leadingAnchor, constant: -12),
                 feedback.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -16),
                 feedback.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             ])
@@ -61,7 +63,7 @@ import AppKit
             headerBar.topAnchor.constraint(equalTo: root.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
             heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
             heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),

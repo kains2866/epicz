@@ -103,16 +103,20 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
         placeholder.stringValue = L10n.t("feedback.placeholder", "比如：哪里不好用、希望加什么功能、遇到了什么问题")
         placeholder.font = .systemFont(ofSize: 13)
         placeholder.textColor = .placeholderTextColor
+        placeholder.maximumNumberOfLines = 0
+        placeholder.lineBreakMode = .byWordWrapping
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
         // 放在输入框里面（叠在滚动视图上会被内容盖住），和第一行文字对齐
-        placeholder.sizeToFit()
-        placeholder.frame.origin = NSPoint(x: textView.textContainerInset.width + 3, y: textView.textContainerInset.height)
         textView.addSubview(placeholder)
         NSLayoutConstraint.activate([
-            editorCard.heightAnchor.constraint(equalToConstant: 196),
+            editorCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 196),
             scroll.leadingAnchor.constraint(equalTo: editorCard.leadingAnchor, constant: 2),
             scroll.trailingAnchor.constraint(equalTo: editorCard.trailingAnchor, constant: -2),
             scroll.topAnchor.constraint(equalTo: editorCard.topAnchor, constant: 2),
             scroll.bottomAnchor.constraint(equalTo: editorCard.bottomAnchor, constant: -2),
+            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: textView.textContainerInset.width + 3),
+            placeholder.widthAnchor.constraint(lessThanOrEqualTo: textView.widthAnchor, constant: -(textView.textContainerInset.width * 2 + 6)),
+            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: textView.textContainerInset.height),
         ])
 
         contactField.placeholderString = L10n.t("feedback.contactPlaceholder", "邮箱（选填）")
@@ -175,7 +179,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             headerBar.topAnchor.constraint(equalTo: content.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
             title.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
             title.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
@@ -184,7 +188,7 @@ final class FeedbackWindowController: NSWindowController, NSTextViewDelegate, NS
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             stack.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: footerBar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: footerBar.topAnchor),
             footerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             footerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             footerBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),

@@ -144,9 +144,9 @@ final class EpiczLUTPanel: NSWindowController {
 
     init(store: EpiczLUTStore? = nil) {
         self.store = store
-        let window = FilterWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 356),
+        let window = FilterWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 392),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
-        window.contentMinSize = NSSize(width: 440, height: 336)
+        window.contentMinSize = NSSize(width: 440, height: 372)
         window.title = L10n.t("lut.panel.title", "LUT 滤镜")
         Theme.styleWindow(window)
         window.isMovableByWindowBackground = true
@@ -188,7 +188,7 @@ final class EpiczLUTPanel: NSWindowController {
         let headerLine = ThemeHairline()
         headerBar.addSubview(headerLine)
         NSLayoutConstraint.activate([
-            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
             heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
             heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
