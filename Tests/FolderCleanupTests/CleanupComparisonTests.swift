@@ -1093,4 +1093,80 @@ final class CleanupComparisonTests: XCTestCase {
         XCTAssertFalse(shared.frame.isEmpty)
         XCTAssertFalse(shared.beforeView.debugContentsAnimating || shared.afterView.debugContentsAnimating)
     }
+
+    @MainActor func testUnalignedDraftToFullResUpgradeNeverFlashesSplitBackdrop() async throws {
+        _ = NSApplication.shared
+        func striped(width: Int, height: Int, seed: Int) throws -> CGImage {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            for stripe in 0..<64 {
+                let x = CGFloat(stripe) * CGFloat(width) / 64
+                let w = CGFloat(width) / 64
+                let s = stripe + seed
+                ctx.setFillColor(red: CGFloat((s * 37) % 256) / 255,
+                                 green: CGFloat((s * 89) % 256) / 255,
+                                 blue: CGFloat((s * 151) % 256) / 255, alpha: 1)
+                ctx.fill(CGRect(x: x, y: 0, width: w, height: CGFloat(height)))
+            }
+            return try XCTUnwrap(ctx.makeImage())
+        }
+
+        let draftA = try striped(width: 1536, height: 1152, seed: 1)
+        let draftB = try striped(width: 1536, height: 1152, seed: 29)
+        let fullA = try striped(width: 2048, height: 1536, seed: 1)
+        let fullB = try striped(width: 2048, height: 1536, seed: 29)
+        let view = CleanupComparisonView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+        let panes = view.subviews.flatMap(\.subviews).compactMap { $0 as? ComparePane }
+        let shared = try XCTUnwrap(view.subviews.compactMap { $0 as? EpiczBeforeAfterView }.first)
+
+        var detailGates = [String: CheckedContinuation<CGImage?, Never>]()
+        var seededDrafts = Set<String>()
+        var items = [
+            CleanupComparisonItem(id: "a", title: "a.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048),
+            CleanupComparisonItem(id: "b", title: "b.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048),
+        ]
+        view.previewKey = { CleanupKey(id: $0, version: "1") }
+        view.upcoming = { ["a", "b"] }
+        let seed = CleanupComparisonItem(id: "seed", title: "seed.jpg", detail: "2048 × 1536", crop: nil, sourceLongEdge: 2048)
+        view.show([seed], selected: []) { id, pixels in
+            if pixels == 1536 {
+                seededDrafts.insert(id)
+                return id == "a" ? draftA : draftB
+            }
+            return fullA
+        }
+        try await waitUntil { seededDrafts == ["a", "b"] && panes[0].imageView.currentImage === fullA }
+        await Task.yield()
+
+        // 1. Even with preferSplit == true, once drafts resolve as unaligned, upgrading
+        //    full-res A and full-res B must never hide parallel panes (no double black flash).
+        items[0].suggested = true
+        view.show(items, selected: [], preferSplit: true) { id, pixels in
+            if pixels == 1536 { return id == "a" ? draftA : draftB }
+            return await withCheckedContinuation { detailGates[id] = $0 }
+        }
+        defer { detailGates.values.forEach { $0.resume(returning: nil) }; view.clear() }
+
+        try await waitUntil { panes.allSatisfy { !$0.isHidden } && detailGates.count == 2 }
+        XCTAssertTrue(shared.isHidden)
+
+        detailGates.removeValue(forKey: "a")?.resume(returning: fullA)
+        try await waitUntil { panes[0].imageView.currentImage === fullA }
+        XCTAssertTrue(panes.allSatisfy { !$0.isHidden }, "full-res A arrival must not hide parallel panes")
+        XCTAssertTrue(shared.isHidden)
+
+        detailGates.removeValue(forKey: "b")?.resume(returning: fullB)
+        try await waitUntil { panes[1].imageView.currentImage === fullB }
+        XCTAssertTrue(panes.allSatisfy { !$0.isHidden }, "full-res B arrival must not hide parallel panes")
+        XCTAssertTrue(shared.isHidden)
+
+        // 2. With preferSplit == false (similar bursts), parallel panes appear immediately on show().
+        view.show(items, selected: [], preferSplit: false) { id, pixels in
+            if pixels == 1536 { return id == "a" ? draftA : draftB }
+            return await withCheckedContinuation { detailGates[id] = $0 }
+        }
+        XCTAssertTrue(panes.allSatisfy { !$0.isHidden }, "similar bursts must open directly in parallel panes without split backdrop")
+        XCTAssertTrue(shared.isHidden)
+    }
 }

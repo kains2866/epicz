@@ -1434,7 +1434,8 @@ private final class CleanupPanel: NSWindow {
         }
         focused = row; current = id
         usesPairActions = row.ids.count == 2 && section.groupsPhotos
-        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, single: single, image: reader())
+        comparison.show(comparisonItems(row, run: run), selected: selected, preferred: preferred, single: single,
+                        preferSplit: section != .similar, image: reader())
         controls()
         window?.contentView?.layoutSubtreeIfNeeded()
         guard self.run === run, focused?.id == row.id, focused?.ids == row.ids else { return }
