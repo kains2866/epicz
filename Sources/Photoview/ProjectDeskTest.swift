@@ -101,6 +101,18 @@ enum ProjectDeskTest {
         defer { window.orderOut(nil) }
         await ProjectDesk.shared.loadFixture(catalog)
         guard grid.numberOfItems(inSection: 0) == photos.count else { throw Failure("project sidebar load") }
+        // Verify sidebar project rows sit cleanly inside the 8pt-inset selection pill.
+        if let table = findView(NSTableView.self, in: window.contentView!),
+           let rowView = table.rowView(atRow: 0, makeIfNecessary: false),
+           let cell = table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NSTableCellView,
+           let icon = cell.imageView {
+            rowView.layoutSubtreeIfNeeded()
+            cell.layoutSubtreeIfNeeded()
+            let iconRect = icon.convert(icon.bounds, to: rowView)
+            guard iconRect.minX >= 16, iconRect.maxX < rowView.bounds.width - 16 else {
+                throw Failure("sidebar icon inset \(iconRect)")
+            }
+        }
         browser.display(photos, selection: selection, message: "")
         for mode in DeskBrowser.Mode.allCases {
             browser.show(mode)
@@ -109,6 +121,20 @@ enum ProjectDeskTest {
                 let ready = scroll.isHidden || grid.visibleItems().contains(where: { $0.imageView?.image != nil })
                 if ready && preview.panes.allSatisfy({ $0.imageView.currentImage != nil }) { break }
                 try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            if let shotDir = ProcessInfo.processInfo.environment["EPICZ_DESK_SHOT_DIR"],
+               mode == .grid || mode == .gridPreview,
+               let contentView = window.contentView {
+                window.displayIfNeeded()
+                let bounds = contentView.bounds
+                if let rep = contentView.bitmapImageRepForCachingDisplay(in: bounds) {
+                    contentView.cacheDisplay(in: bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        let tag = appearance == .aqua ? "light" : "dark"
+                        let out = URL(fileURLWithPath: shotDir).appendingPathComponent("desk-\(tag)-\(mode).png")
+                        try? png.write(to: out)
+                    }
+                }
             }
             let expected = mode == .grid ? 0 : mode == .compare ? 3 : 1
             guard browser.selection.focus == selection.focus, preview.panes.count == expected,
@@ -121,6 +147,12 @@ enum ProjectDeskTest {
         browser.show(.single)
         browser.navigate(1)
         guard browser.selection.focus == photos[5].url else { throw Failure("navigation") }
+    }
+
+    private static func findView<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for child in view.subviews { if let found = findView(type, in: child) { return found } }
+        return nil
     }
 
     private struct Failure: Error {

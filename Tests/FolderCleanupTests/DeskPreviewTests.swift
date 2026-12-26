@@ -71,14 +71,44 @@ final class DeskPreviewTests: XCTestCase {
 
         let browser = DeskBrowser(frame: NSRect(x: 0, y: 0, width: 900, height: 620))
         browser.layoutSubtreeIfNeeded()
-        let seg = try XCTUnwrap(browser.subviews.compactMap { $0 as? NSSegmentedControl }.first)
+        let seg = try XCTUnwrap(browser.subviews.compactMap { $0 as? GalleryModeSwitch }.first)
         let openButton = try XCTUnwrap(browser.subviews.compactMap { $0 as? NSButton }.first)
-        let hairline = try XCTUnwrap(browser.subviews.compactMap { $0 as? ThemeHairline }.first)
-        XCTAssertEqual(hairline.frame.minY, browser.bounds.height - DeskBrowser.headerHeight)
+        let hairlines = browser.subviews.compactMap { $0 as? ThemeHairline }
+        XCTAssertTrue(hairlines.contains { $0.frame.minY == browser.bounds.height - DeskBrowser.headerHeight })
+        XCTAssertTrue(hairlines.contains { $0.frame.minY == DeskBrowser.footerHeight })
         XCTAssertEqual(DeskBrowser.headerHeight, 40)
+        XCTAssertEqual(DeskBrowser.footerHeight, 36)
         XCTAssertEqual(seg.frame.height, 24)
         XCTAssertEqual(openButton.frame.height, 24)
         XCTAssertEqual(seg.frame.midY, openButton.frame.midY, accuracy: 0.5)
+    }
+
+    @MainActor func testDeskSidebarCellsAndGridTilesKeepReadableGeometry() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true).standardizedFileURL
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("memes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 60, bitsPerSample: 8,
+                                      samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)
+        let data = try XCTUnwrap(bitmap?.representation(using: .jpeg, properties: [:]))
+        try data.write(to: folder.appendingPathComponent("sample-photo.jpg"))
+
+        let browser = DeskBrowser(frame: NSRect(x: 0, y: 0, width: 900, height: 620))
+        let photos = try DeskPhoto.scan(folder)
+        browser.display(photos, selection: .init(selected: [photos[0].url], focus: photos[0].url), message: "")
+        browser.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(browser.subviews.compactMap { $0 as? NSScrollView }.first)
+        let grid = try XCTUnwrap(scroll.documentView as? NSCollectionView)
+        grid.layoutSubtreeIfNeeded()
+        let tile = try XCTUnwrap(grid.item(at: IndexPath(item: 0, section: 0)))
+        tile.view.layoutSubtreeIfNeeded()
+        let nameField = try XCTUnwrap(tile.textField)
+        XCTAssertEqual(nameField.stringValue, "sample-photo.jpg")
+        XCTAssertGreaterThanOrEqual(nameField.frame.height, 14, "tile filename must never be crushed by image view")
+        XCTAssertGreaterThan(nameField.frame.width, 40)
     }
 
     @objc private func noop() {}

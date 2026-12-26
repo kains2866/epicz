@@ -50,9 +50,11 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         let help = button("questionmark.circle", ContextHelp.title, #selector(AppDelegate.showContextHelp(_:)))
         help.target = NSApp.delegate
         help.toolTip = ContextHelp.desk.tooltip
-        let tools = NSStackView(views: [add] + actions + [help])
+        let toolsDivider = ThemeHairline(horizontal: false)
+        toolsDivider.heightAnchor.constraint(equalToConstant: 12).isActive = true
+        let tools = NSStackView(views: [add] + actions + [toolsDivider, help])
         tools.alignment = .centerY
-        tools.spacing = 2
+        tools.spacing = 3
         let column = NSTableColumn(identifier: .init("project"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -60,7 +62,7 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = NSSize(width: 0, height: 2)
-        table.rowHeight = 62
+        table.rowHeight = 50
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -87,23 +89,23 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
             sidebarHeader.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
             sidebarHeader.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             sidebarHeader.heightAnchor.constraint(equalToConstant: DeskBrowser.headerHeight),
-            tools.leadingAnchor.constraint(greaterThanOrEqualTo: sidebarHeader.leadingAnchor, constant: 76),
+            tools.leadingAnchor.constraint(greaterThanOrEqualTo: sidebarHeader.leadingAnchor, constant: 78),
             tools.trailingAnchor.constraint(equalTo: sidebarHeader.trailingAnchor, constant: -10),
             tools.centerYAnchor.constraint(equalTo: sidebarHeader.centerYAnchor),
             sidebarHeaderLine.leadingAnchor.constraint(equalTo: sidebarHeader.leadingAnchor),
             sidebarHeaderLine.trailingAnchor.constraint(equalTo: sidebarHeader.trailingAnchor),
             sidebarHeaderLine.bottomAnchor.constraint(equalTo: sidebarHeader.bottomAnchor),
-            heading.topAnchor.constraint(equalTo: sidebarHeader.bottomAnchor, constant: 8),
-            heading.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
-            heading.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
+            heading.topAnchor.constraint(equalTo: sidebarHeader.bottomAnchor, constant: 10),
+            heading.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 18),
+            heading.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -16),
             scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4), scroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -6),
+            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6), scroll.bottomAnchor.constraint(equalTo: footerLine.topAnchor, constant: -4),
             footerLine.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), footerLine.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            footerLine.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -10),
+            footerLine.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -DeskBrowser.footerHeight),
             progress.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), progress.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             progress.topAnchor.constraint(equalTo: footerLine.topAnchor), progress.heightAnchor.constraint(equalToConstant: 2),
-            summary.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -4),
-            summary.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -12),
+            summary.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 18), summary.trailingAnchor.constraint(equalTo: retry.leadingAnchor, constant: -6),
+            summary.centerYAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -DeskBrowser.footerHeight / 2),
             retry.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10), retry.centerYAnchor.constraint(equalTo: summary.centerYAnchor),
             browser.topAnchor.constraint(equalTo: content.topAnchor), browser.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             browser.leadingAnchor.constraint(equalTo: divider.trailingAnchor), browser.trailingAnchor.constraint(equalTo: content.trailingAnchor)
@@ -190,17 +192,24 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        ThemeNeutralRowView(horizontalInset: 8, cornerRadius: 9)
+        ThemeNeutralRowView(horizontalInset: 8, cornerRadius: 8)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let project = rows[row]
         let colors: [DeskProject.Color: NSColor] = [.red: .systemRed, .orange: .systemOrange, .yellow: .systemYellow,
             .green: .systemGreen, .blue: .systemBlue, .purple: .systemPurple, .gray: .systemGray]
-        let icon = NSImageView(image: NSImage(systemSymbolName: "folder.fill", accessibilityDescription: colorName(project.color))!)
+        let cell = NSTableCellView()
+        let iconImage = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: colorName(project.color))?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        let icon = NSImageView()
+        icon.image = iconImage
         icon.contentTintColor = colors[project.color] ?? .secondaryLabelColor
+        icon.imageScaling = .scaleProportionallyDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
         let title = NSTextField(labelWithString: project.folder.lastPathComponent)
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.font = .systemFont(ofSize: 13, weight: .medium)
+        title.textColor = .labelColor
         let group = project.group.isEmpty ? L10n.t("wb.ungrouped", "未分组") : project.group
         let detail = NSTextField(labelWithString: group + " · " + statusName(project.status))
         detail.textColor = .secondaryLabelColor
@@ -212,10 +221,23 @@ final class ProjectDesk: NSWindowController, NSTableViewDataSource, NSTableViewD
         let labels = NSStackView(views: [title, detail])
         labels.orientation = .vertical
         labels.alignment = .leading
-        labels.spacing = 3
-        let stack = NSStackView(views: [icon, labels])
-        stack.toolTip = project.folder.path
-        return stack
+        labels.spacing = 2
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(icon)
+        cell.addSubview(labels)
+        cell.imageView = icon
+        cell.textField = title
+        cell.toolTip = project.folder.path
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 18),
+            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+            labels.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            labels.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+            labels.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) { selectProject() }

@@ -1,37 +1,113 @@
 #if !FLIPIC_PRO
 import AppKit
 
+private final class DeskTileView: NSView {
+    var onLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
+}
+
 private final class DeskTile: NSCollectionViewItem {
     static let reuse = NSUserInterfaceItemIdentifier("deskTile")
     var request: Operation?
+    private let matte = ThemeCardView(background: Theme.matteSurface, border: nil, cornerRadius: 7)
+    private let preview = NSImageView()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let badgeBox = NSView()
+    private let metaLabel = NSTextField(labelWithString: "")
+
     override var isSelected: Bool {
-        didSet {
-            view.layer?.borderWidth = isSelected ? 2 : 1
-            Theme.paint(view, border: isSelected ? Theme.overlay(0.55) : Theme.hairline)
-        }
+        didSet { updateSelection() }
+    }
+
+    private func updateSelection() {
+        view.layer?.borderWidth = isSelected ? 2 : 0
+        Theme.paint(view,
+                    background: isSelected ? Theme.overlay(0.065) : .clear,
+                    border: isSelected ? .controlAccentColor : .clear)
     }
 
     override func loadView() {
-        let card = ThemeCardView(background: Theme.cardSurface, border: Theme.hairline, cornerRadius: 9)
-        view = card
-        let matte = ThemeCardView(background: Theme.matteSurface, border: nil, cornerRadius: 6)
-        let image = NSImageView()
-        image.imageScaling = .scaleProportionallyUpOrDown
-        let name = NSTextField(labelWithString: "")
-        name.font = .systemFont(ofSize: 11, weight: .medium)
-        name.alignment = .center
-        name.lineBreakMode = .byTruncatingMiddle
-        for child in [matte, image, name] as [NSView] { view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false }
-        NSLayoutConstraint.activate([
-            matte.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6), matte.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
-            matte.topAnchor.constraint(equalTo: view.topAnchor, constant: 6), matte.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -5),
-            image.leadingAnchor.constraint(equalTo: matte.leadingAnchor, constant: 2), image.trailingAnchor.constraint(equalTo: matte.trailingAnchor, constant: -2),
-            image.topAnchor.constraint(equalTo: matte.topAnchor, constant: 2), image.bottomAnchor.constraint(equalTo: matte.bottomAnchor, constant: -2),
-            name.leadingAnchor.constraint(equalTo: matte.leadingAnchor), name.trailingAnchor.constraint(equalTo: matte.trailingAnchor),
-            name.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)
-        ])
-        imageView = image
-        textField = name
+        let cell = DeskTileView()
+        cell.wantsLayer = true
+        cell.layer?.cornerRadius = 9
+        cell.layer?.cornerCurve = .continuous
+        cell.onLayout = { [weak self] in self?.layoutContents() }
+        view = cell
+
+        matte.layer?.cornerCurve = .continuous
+        matte.layer?.masksToBounds = true
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 4
+        preview.layer?.masksToBounds = true
+
+        nameLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        nameLabel.textColor = .labelColor
+        nameLabel.alignment = .left
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.usesSingleLineMode = true
+
+        badgeBox.wantsLayer = true
+        badgeBox.layer?.cornerRadius = 5
+        badgeBox.layer?.cornerCurve = .continuous
+        badgeBox.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.62).cgColor
+        badgeBox.isHidden = true
+
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        metaLabel.textColor = .white
+        metaLabel.alignment = .center
+        metaLabel.lineBreakMode = .byClipping
+        metaLabel.usesSingleLineMode = true
+        badgeBox.addSubview(metaLabel)
+
+        matte.addSubview(preview)
+        matte.addSubview(badgeBox)
+        for child in [matte, nameLabel] as [NSView] { view.addSubview(child) }
+        imageView = preview
+        textField = nameLabel
+        updateSelection()
+        layoutContents()
+    }
+
+    func configure(name: String, marked: Bool, stars: Int, toolTip: String) {
+        nameLabel.stringValue = name
+        var metaParts: [String] = []
+        if marked { metaParts.append("✓") }
+        if stars > 0 { metaParts.append(String(repeating: "★", count: stars)) }
+        metaLabel.stringValue = metaParts.joined(separator: " ")
+        badgeBox.isHidden = metaParts.isEmpty
+        view.toolTip = toolTip
+        layoutContents()
+    }
+
+    private func layoutContents() {
+        let b = view.bounds
+        let pad: CGFloat = 6
+        let captionHeight: CGFloat = 16
+        let captionGap: CGFloat = 6
+        let matteY = pad + captionHeight + captionGap
+        let matteHeight = max(24, b.height - matteY - pad)
+        matte.frame = NSRect(x: pad, y: matteY, width: max(24, b.width - pad * 2), height: matteHeight)
+        preview.frame = matte.bounds
+
+        if !badgeBox.isHidden {
+            let textSize = metaLabel.intrinsicContentSize
+            let bw = min(matte.bounds.width - 12, ceil(textSize.width) + 10)
+            let bh: CGFloat = 17
+            badgeBox.frame = NSRect(x: matte.bounds.width - bw - 6, y: matte.bounds.height - bh - 6, width: bw, height: bh)
+            metaLabel.frame = NSRect(x: 5, y: floor((bh - ceil(textSize.height)) / 2), width: max(0, bw - 10), height: ceil(textSize.height))
+        }
+
+        nameLabel.frame = NSRect(x: pad + 2, y: pad, width: max(0, b.width - pad * 2 - 4), height: captionHeight)
     }
 
     override func prepareForReuse() {
@@ -39,14 +115,27 @@ private final class DeskTile: NSCollectionViewItem {
         request?.cancel()
         request = nil
         imageView?.image = nil
+        metaLabel.stringValue = ""
+        badgeBox.isHidden = true
     }
 }
 
 final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     static let headerHeight: CGFloat = 40
+    static let footerHeight: CGFloat = 36
     enum Mode: Int, CaseIterable { case grid, gridPreview, filmstrip, single, compare }
-    private let modes = NSSegmentedControl()
+    private static let modeOptions: [(symbol: String, title: String)] = [
+        ("square.grid.2x2", L10n.t("wb.view.grid", "网格")),
+        ("rectangle.split.2x1", L10n.t("wb.view.gridPreview", "网格与预览")),
+        ("film", L10n.t("wb.view.filmstrip", "胶片栏")),
+        ("photo", L10n.t("wb.view.single", "单张")),
+        ("rectangle.split.2x2", L10n.t("wb.view.compare", "对比")),
+    ]
+    private lazy var modes = GalleryModeSwitch(target: self, action: #selector(selectDeskMode(_:)),
+                                               options: Self.modeOptions.map { ($0.symbol, $0.title) })
     private let headerLine = ThemeHairline()
+    private let footerLine = ThemeHairline()
+    private let splitLine = ThemeCardView(background: Theme.hairline, border: nil, cornerRadius: 0)
     private let counts = NSTextField(labelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let open = NSButton()
@@ -74,32 +163,23 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        Theme.paint(self, background: Theme.windowSurface)
         thumbs.maxConcurrentOperationCount = 2
         images.maxConcurrentOperationCount = 2
-        let symbols = ["square.grid.2x2", "rectangle.split.2x1", "film", "photo", "rectangle.split.2x2"]
-        let titles = [L10n.t("wb.view.grid", "网格"), L10n.t("wb.view.gridPreview", "网格与预览"),
-                      L10n.t("wb.view.filmstrip", "胶片栏"), L10n.t("wb.view.single", "单张"), L10n.t("wb.view.compare", "对比")]
-        modes.segmentCount = Mode.allCases.count
-        for item in Mode.allCases {
-            let title = titles[item.rawValue]
-            modes.setImage(NSImage(systemSymbolName: symbols[item.rawValue], accessibilityDescription: title), forSegment: item.rawValue)
-            modes.setToolTip(title, forSegment: item.rawValue)
-            modes.setWidth(38, forSegment: item.rawValue)
-        }
-        modes.target = self
-        modes.action = #selector(selectDeskMode)
+        modes.select(index: mode.rawValue, animated: false)
         open.title = L10n.t("menu.open", "打开…")
         open.bezelStyle = .rounded
         open.target = self
         open.action = #selector(openSelection)
         notice.alignment = .center
         notice.textColor = .secondaryLabelColor
-        counts.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        counts.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        counts.textColor = .secondaryLabelColor
         counts.alignment = .center
         counts.lineBreakMode = .byTruncatingTail
-        flow.minimumInteritemSpacing = 6
-        flow.minimumLineSpacing = 6
-        flow.sectionInset = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        flow.minimumInteritemSpacing = 12
+        flow.minimumLineSpacing = 14
+        flow.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         grid.collectionViewLayout = flow
         grid.backgroundColors = [.clear]
         grid.isSelectable = true
@@ -113,39 +193,69 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         grid.addGestureRecognizer(click)
         scroll.drawsBackground = false
         scroll.documentView = grid
-        for child in [modes, open, headerLine, counts, scroll, preview, notice] as [NSView] { addSubview(child) }
+        splitLine.isHidden = true
+        for child in [modes, open, headerLine, footerLine, counts, scroll, preview, splitLine, notice] as [NSView] { addSubview(child) }
         display([], selection: .init(), message: "")
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        Theme.refresh(self)
+    }
+
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
         let header = Self.headerHeight
-        let modesSize = modes.fittingSize
-        let modesHeight = max(24, ceil(modesSize.height))
-        let modesWidth = max(196, ceil(modesSize.width))
+        let footer = Self.footerHeight
+        let modesSize = modes.intrinsicContentSize
         let openSize = open.fittingSize
         let openHeight = max(24, ceil(openSize.height))
-        let openWidth = max(88, ceil(openSize.width))
-        modes.frame = NSRect(x: 16, y: floor(h - header + (header - modesHeight) / 2), width: modesWidth, height: modesHeight)
+        let openWidth = max(68, ceil(openSize.width) + 10)
+        modes.frame = NSRect(x: 16, y: floor(h - header + (header - modesSize.height) / 2), width: modesSize.width, height: modesSize.height)
         open.frame = NSRect(x: w - 16 - openWidth, y: floor(h - header + (header - openHeight) / 2), width: openWidth, height: openHeight)
         headerLine.frame = NSRect(x: 0, y: h - header, width: w, height: 1)
-        counts.frame = NSRect(x: 12, y: 8, width: max(0, w - 24), height: 20)
-        let area = NSRect(x: 12, y: 34, width: max(0, w - 24), height: max(0, h - header - 42))
-        notice.frame = NSRect(x: 28, y: area.midY - 50, width: max(0, area.width - 40), height: 100)
+        footerLine.frame = NSRect(x: 0, y: footer, width: w, height: 1)
+        counts.frame = NSRect(x: 16, y: floor((footer - 16) / 2), width: max(0, w - 32), height: 16)
+        let area = NSRect(x: 0, y: footer + 1, width: w, height: max(0, h - header - footer - 1))
+        notice.frame = NSRect(x: 28, y: area.midY - 50, width: max(0, area.width - 56), height: 100)
+        splitLine.isHidden = true
         switch mode {
-        case .grid: scroll.frame = area
+        case .grid:
+            scroll.frame = area
+            updateGridItemSize(for: area.width, compact: false)
         case .gridPreview:
-            let split = area.divided(atDistance: floor(area.width * 0.44), from: .minXEdge)
-            scroll.frame = split.slice
-            preview.frame = split.remainder
+            let leftWidth = floor(area.width * 0.44)
+            scroll.frame = NSRect(x: area.minX, y: area.minY, width: leftWidth, height: area.height)
+            splitLine.frame = NSRect(x: area.minX + leftWidth, y: area.minY, width: 1, height: area.height)
+            splitLine.isHidden = photos.isEmpty
+            preview.frame = NSRect(x: area.minX + leftWidth + 1, y: area.minY, width: max(0, area.width - leftWidth - 1), height: area.height)
+            updateGridItemSize(for: leftWidth, compact: true)
         case .filmstrip:
-            let split = area.divided(atDistance: 144, from: .minYEdge)
-            scroll.frame = split.slice
-            preview.frame = split.remainder
-        case .single, .compare: preview.frame = area
+            let stripHeight: CGFloat = 136
+            scroll.frame = NSRect(x: area.minX, y: area.minY, width: area.width, height: stripHeight)
+            splitLine.frame = NSRect(x: area.minX, y: area.minY + stripHeight, width: area.width, height: 1)
+            splitLine.isHidden = photos.isEmpty
+            preview.frame = NSRect(x: area.minX, y: area.minY + stripHeight + 1, width: area.width, height: max(0, area.height - stripHeight - 1))
+        case .single, .compare:
+            preview.frame = area
+        }
+    }
+
+    private func updateGridItemSize(for width: CGFloat, compact: Bool) {
+        let insetX: CGFloat = 16
+        let spacing: CGFloat = 12
+        let avail = max(140, width - insetX * 2)
+        let target: CGFloat = compact ? 136 : 168
+        let columns = max(2, Int(floor((avail + spacing) / (target + spacing))))
+        let tileW = floor((avail - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        let tileH = floor(tileW * 0.85) + 28
+        let next = CGSize(width: tileW, height: tileH)
+        if flow.itemSize != next {
+            flow.itemSize = next
+            flow.invalidateLayout()
         }
     }
 
@@ -160,11 +270,13 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         self.selection.reconcile(urls)
         notice.stringValue = message
         notice.isHidden = !photos.isEmpty
-        modes.isEnabled = !photos.isEmpty
         open.isEnabled = !photos.isEmpty
-        modes.setEnabled(photos.count >= 2, forSegment: Mode.compare.rawValue)
+        for item in Mode.allCases {
+            let enabled = !photos.isEmpty && (item != .compare || photos.count >= 2)
+            modes.setEnabled(enabled, at: item.rawValue, tip: Self.modeOptions[item.rawValue].title)
+        }
         let histogram = Dictionary(grouping: photos, by: \.stars).mapValues(\.count)
-        counts.stringValue = photos.isEmpty ? "" : (0...5).map { "\($0)★  \(histogram[$0, default: 0])" }.joined(separator: "     ")
+        counts.stringValue = photos.isEmpty ? "" : (0...5).map { "\($0)★ \(histogram[$0, default: 0])" }.joined(separator: "   ·   ")
         counts.toolTip = counts.stringValue
         applying = true
         grid.reloadData()
@@ -172,25 +284,34 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         show(mode == .compare && photos.count < 2 ? .grid : mode)
     }
 
-    @objc private func selectDeskMode() { show(Mode(rawValue: modes.selectedSegment) ?? .grid) }
+    @objc private func selectDeskMode(_ sender: NSButton) { show(Mode(rawValue: sender.tag) ?? .grid) }
 
     func show(_ newMode: Mode) {
         if newMode == .compare && selection.selected.count > 9 {
-            modes.selectedSegment = mode.rawValue
+            modes.select(index: mode.rawValue, animated: false)
             let alert = NSAlert()
             alert.messageText = L10n.f("wb.compareMaxHint", "最多可对比 %d 张照片", 9)
             alert.runModal()
             return
         }
         mode = newMode
-        modes.selectedSegment = mode.rawValue
+        modes.select(index: mode.rawValue, animated: !isHidden && window != nil)
         let strip = mode == .filmstrip
         scroll.isHidden = photos.isEmpty || mode == .single || mode == .compare
         preview.isHidden = photos.isEmpty || mode == .grid
         scroll.hasVerticalScroller = !strip
         scroll.hasHorizontalScroller = strip
         flow.scrollDirection = strip ? .horizontal : .vertical
-        flow.itemSize = strip ? CGSize(width: 132, height: 112) : CGSize(width: 148, height: 144)
+        if strip {
+            flow.sectionInset = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+            flow.minimumInteritemSpacing = 10
+            flow.minimumLineSpacing = 10
+            flow.itemSize = CGSize(width: 132, height: 112)
+        } else {
+            flow.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+            flow.minimumInteritemSpacing = 12
+            flow.minimumLineSpacing = 14
+        }
         grid.autoresizingMask = strip ? [.height] : [.width]
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -291,8 +412,7 @@ final class DeskBrowser: NSView, NSCollectionViewDataSource, NSCollectionViewDel
         let tile = collectionView.makeItem(withIdentifier: DeskTile.reuse, for: indexPath) as! DeskTile
         let photo = photos[indexPath.item]
         _ = tile.view
-        tile.textField?.stringValue = (photo.marked ? "✓ " : "") + photo.url.lastPathComponent + "  " + String(repeating: "★", count: photo.stars)
-        tile.view.toolTip = photo.url.path
+        tile.configure(name: photo.url.lastPathComponent, marked: photo.marked, stars: photo.stars, toolTip: photo.url.path)
         let operation = BlockOperation()
         operation.addExecutionBlock { [weak tile, weak operation] in
             guard photo.isCurrent, let image = ImageLoader.renderThumbnail(url: photo.url, maxPixel: 320, allowEmbedded: true),
