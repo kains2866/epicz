@@ -84,6 +84,7 @@ private final class CleanupPanel: NSWindow {
     private let feedbackLabel = NSTextField(labelWithString: "")
     private let undoButton = NSButton()
     private let suggestedButton = NSButton()
+    private let staleDraftsButton = NSButton()
     private let removeButton = NSButton()
     private let unavailableButton = NSButton()
     private let retryPendingButton = NSButton()
@@ -214,6 +215,8 @@ private final class CleanupPanel: NSWindow {
         primary.identifier = NSUserInterfaceItemIdentifier("cleanup.primary")
         configure(suggestedButton, cleanupText("suggested"), #selector(queueSuggested))
         suggestedButton.identifier = NSUserInterfaceItemIdentifier("cleanup.suggested")
+        configure(staleDraftsButton, "", #selector(clearStaleDrafts))
+        staleDraftsButton.identifier = .init("cleanup.staleDrafts")
         configure(removeButton, cleanupText("remove"), #selector(removeFromAlbum))
         removeButton.identifier = NSUserInterfaceItemIdentifier("cleanup.remove")
         configure(unavailableButton, "", #selector(showUnavailablePhotos))
@@ -350,7 +353,7 @@ private final class CleanupPanel: NSWindow {
         top.spacing = 6
         top.edgeInsets = NSEdgeInsets(top: 8, left: 78, bottom: 8, right: 16)
         top.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        for view in [statusDot, status, detailsButton, reviewSummary, notice, NSView(), indexHint, suggestedButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
+        for view in [statusDot, status, detailsButton, reviewSummary, notice, NSView(), indexHint, suggestedButton, staleDraftsButton, unavailableButton, retryPendingButton, removeButton, primary] as [NSView] {
             tools.addArrangedSubview(view)
         }
         tools.alignment = .centerY
@@ -362,10 +365,11 @@ private final class CleanupPanel: NSWindow {
         notice.setContentCompressionResistancePriority(.init(410), for: .horizontal)
         reviewSummary.setContentCompressionResistancePriority(.init(320), for: .horizontal)
         status.setContentCompressionResistancePriority(.init(210), for: .horizontal)
-        for button in [pause, pendingButton, primary, suggestedButton, removeButton] {
+        for button in [pause, pendingButton, primary, suggestedButton, staleDraftsButton, removeButton] {
             button.cell?.lineBreakMode = .byTruncatingTail
             button.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         }
+        staleDraftsButton.setContentCompressionResistancePriority(.init(450), for: .horizontal)
         suggestedButton.setContentCompressionResistancePriority(.init(280), for: .horizontal)
         footer.distribution = .fill
         footerMinimum.isActive = true
@@ -512,7 +516,7 @@ private final class CleanupPanel: NSWindow {
 
     private func layoutReviewActions() {
         let width = (window?.contentView?.bounds.width ?? 0) - 32
-        for button in Array(reviewButtons.values) + [suggestedButton, unavailableButton, retryPendingButton, removeButton, primary, pendingButton, pause, actions, sectionButton] {
+        for button in Array(reviewButtons.values) + [suggestedButton, staleDraftsButton, unavailableButton, retryPendingButton, removeButton, primary, pendingButton, pause, actions, sectionButton] {
             button.controlSize = width < 820 ? .small : .regular
         }
         footer.spacing = width < 820 ? 4 : 8
@@ -636,6 +640,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func queueSuggested() { performReviewAction("suggested") }
+    @objc private func clearStaleDrafts() { performReviewAction("staleDrafts") }
     @objc private func removeFromAlbum() { performReviewAction("remove") }
     @objc private func retryPending() {
         guard !checking, !mutation.isBusy, !refreshingLibrary, focused == nil,
@@ -1756,6 +1761,12 @@ private final class CleanupPanel: NSWindow {
         primary.fill = section == .pending ? .systemRed : nil
         suggestedButton.isHidden = !keys.contains("suggested")
         suggestedButton.isEnabled = idle
+        let staleDraftsTitle = actionTitle("staleDrafts", ids: [])
+        staleDraftsButton.isHidden = !keys.contains("staleDrafts")
+        staleDraftsButton.isEnabled = idle && !staleDraftsButton.isHidden
+        staleDraftsButton.title = staleDraftsTitle
+        staleDraftsButton.toolTip = staleDraftsTitle
+        staleDraftsButton.setAccessibilityLabel(staleDraftsTitle)
         removeButton.isHidden = !keys.contains("remove") || rows.isEmpty
         removeButton.title = actionTitle("remove", ids: [])
         removeButton.toolTip = partialPendingSelection ? removeButton.title + " · " + pendingScope : removeButton.title
