@@ -122,7 +122,8 @@ final class ViewerCornerBar: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = 13
+        layer?.cornerRadius = 11
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .horizontal
@@ -131,6 +132,7 @@ final class ViewerCornerBar: NSVisualEffectView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         searchItem.wantsLayer = true
         searchItem.layer?.cornerRadius = 7
+        searchItem.layer?.cornerCurve = .continuous
         searchSlot.addSubview(searchItem)
         stack.addArrangedSubview(searchSlot)
         for item in [ratingItem, sortItem, infoItem, pinItem, shareItem] { stack.addArrangedSubview(item.0) }
@@ -177,7 +179,8 @@ final class ViewerCornerBar: NSVisualEffectView {
         floatingBacking.blendingMode = .withinWindow
         floatingBacking.state = .active
         floatingBacking.wantsLayer = true
-        floatingBacking.layer?.cornerRadius = 13
+        floatingBacking.layer?.cornerRadius = 11
+        floatingBacking.layer?.cornerCurve = .continuous
         floatingBacking.layer?.masksToBounds = true
         searchClip.addSubview(floatingBacking)
         host.addSubview(searchClip)
@@ -205,10 +208,10 @@ final class ViewerCornerBar: NSVisualEffectView {
 
     func searchLayout(for bar: EpiczPhotoSearchBar, inlineSpace: CGFloat, windowWidth: CGFloat,
                       matchCapacity: Int) -> (width: CGFloat, floating: Bool) {
-        let minimum = bar.libraryMinimumWidth(compactMode: true, matchCapacity: matchCapacity)
+        let minimum = bar.libraryMinimumWidth(compactMode: true, iconActions: true, matchCapacity: matchCapacity)
         let floating = inlineSpace.rounded(.down) < minimum + (searchFloats ? 12 : 0)
         let available = floating ? windowWidth - 2 * ViewerTitleLayout.trailingInset : inlineSpace
-        let preferred = floating ? 530 : max(520, bar.libraryMinimumWidth(compactMode: false, matchCapacity: matchCapacity))
+        let preferred = floating ? 420 : max(440, bar.libraryMinimumWidth(compactMode: false, iconActions: false, matchCapacity: matchCapacity))
         return (max(Self.searchButtonWidth, min(preferred, available).rounded(.down)), floating)
     }
 
