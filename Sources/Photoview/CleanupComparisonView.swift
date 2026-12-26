@@ -45,6 +45,7 @@ final class CleanupComparisonView: NSView {
     private enum Mode: Int { case parallel, split, alternate }
     private enum Alignment { case pending, aligned, unaligned }
     private var preferredMode = Mode.split
+    private var userChoseMode = false
     private var alignment = Alignment.unaligned
     private var aligned: Bool { alignment == .aligned }
     private var awaitingSplit: Bool {
@@ -151,9 +152,11 @@ final class CleanupComparisonView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(_ items: [CleanupComparisonItem], selected: Set<String>, preferred: String? = nil, single: Bool = false,
+              preferSplit: Bool = true,
               image: @escaping @MainActor (String, Int) async -> CGImage?) {
         guard !items.isEmpty else { clear(); return }
         resetPanels()
+        if !userChoseMode { preferredMode = preferSplit ? .split : .parallel }
         var orderedItems = items
         // Keep the recommended photo in the left-hand A pane whenever a group
         // provides one. Preserve the incoming order for groups without a suggestion.
@@ -380,6 +383,7 @@ final class CleanupComparisonView: NSView {
 
     @objc private func changeComparisonMode(_ sender: NSButton) {
         guard let mode = Mode(rawValue: sender.tag), mode != .split || aligned else { return }
+        userChoseMode = true
         preferredMode = mode
         if preview != nil { display(nil) }
         else { updatePresentation(animated: true); focusActiveImage(); onPresentationChange?() }
@@ -484,9 +488,9 @@ final class CleanupComparisonView: NSView {
             updatePresentation()
             return
         }
-        if !(alignment == .aligned && showingOverlay) {
-            alignment = .pending
-        }
+        // Keep an already-determined presentation (.aligned split view or .unaligned
+        // parallel panes) visible while higher-resolution renditions re-verify alignment
+        // asynchronously; only an undetermined pair (.pending) shows splitBackdrop.
         updatePresentation()
         checkingAlignment = Task { [weak self] in
             let result = await Self.matches(a, b)

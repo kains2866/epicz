@@ -506,12 +506,20 @@ import PhotoKitProtocolCore
         }
         let missing = CleanupKey(id: "photos:fixture:absent", version: "gone")
         do { try queueDecisions.setStaged(true, for: [missing]) } catch { return 1 }
-        while queueRun.pendingReview.isChecking && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
-        check(!pending.canDelete && pending.obsoleteDrafts == [missing] && pending.actionKeys.contains("staleDrafts"),
-              "missing drafts block partial deletion and offer explicit removal")
-        pending.performReviewAction("staleDrafts")
+        let staleDraftsButton = descendants(queueRoot).compactMap { $0 as? NSButton }.first {
+            $0.identifier?.rawValue == "cleanup.staleDrafts"
+        }
+        while (queueRun.pendingReview.isChecking || staleDraftsButton?.isHidden != false) && Date() < queueDeadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(!pending.canDelete && pending.obsoleteDrafts == [missing] && pending.actionKeys.contains("staleDrafts") &&
+              staleDraftsButton?.isHiddenOrHasHiddenAncestor == false && staleDraftsButton?.isEnabled == true &&
+              staleDraftsButton?.title == pending.actionTitle("staleDrafts", ids: []),
+              "missing drafts block partial deletion and expose a direct toolbar removal button")
+        staleDraftsButton?.performClick(nil)
         while !pending.canDelete && Date() < queueDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
-        check(queueDecisions.staged == drafts && pending.canDelete, "removing an unmatched mark restores the verified queue")
+        check(queueDecisions.staged == drafts && pending.canDelete && staleDraftsButton?.isHidden == true,
+              "clicking the toolbar stale-drafts button removes unmatched marks and restores the verified queue")
         pending.grid.selectionIndexPaths = [firstPending]
         pending.grid.delegate?.collectionView?(pending.grid, didSelectItemsAt: [firstPending])
         guard let queueWindow = pending.window, let id = pending.rows.first?.id,
@@ -791,8 +799,12 @@ import PhotoKitProtocolCore
         let priorReads = removing.requests.count
         removing.analysisResult = nil
         acceptFakeDeletion()
-        await waitForChange { removing.requests.count > priorReads }
-        let suspendedReads = removing.requests.dropFirst(priorReads)
+        await waitForChange {
+            removing.requests.dropFirst(priorReads).contains { $0.size.width == CleanupScanner.analysisMaxPixel }
+        }
+        let suspendedReads = removing.requests.dropFirst(priorReads).filter {
+            $0.size.width == CleanupScanner.analysisMaxPixel
+        }
         guard let deletionContent = deletion.window?.contentView else { return 1 }
         let deletionButtons = descendants(deletionContent).compactMap { $0 as? NSButton }
         let cancelCheck = deletionButtons.first { $0.identifier?.rawValue == "cleanup.cancelVerification" }
@@ -1626,9 +1638,13 @@ import PhotoKitProtocolCore
             let obsolete = CleanupKey(id: group.ids[0], version: "older")
             let outside = CleanupKey(id: "files:other-folder", version: "abc")
             do { try review.decisions?.setStaged(true, for: [obsolete, outside]) } catch { return 1 }
-            check(review.obsoleteDrafts == [obsolete] && review.actionKeys.contains("staleDrafts"), "offer to discard an obsolete draft")
-            review.performReviewAction("staleDrafts")
-            check(review.decisions?.staged == [outside], "a partial scope cannot discard unrelated drafts")
+            review.refresh()
+            check(review.obsoleteDrafts == [obsolete] && review.actionKeys.contains("staleDrafts") &&
+                  action("staleDrafts")?.isHiddenOrHasHiddenAncestor == false && action("staleDrafts")?.isEnabled == true,
+                  "offer a direct button to discard an obsolete draft")
+            action("staleDrafts")?.performClick(nil)
+            check(review.decisions?.staged == [outside] && action("staleDrafts") == nil,
+                  "a partial scope cannot discard unrelated drafts")
             if let decisions = review.decisions, let run = review.run {
                 let keys = group.ids.compactMap { run.photos[$0]?.key }
                 guard keys.count == 3 else { return 1 }
