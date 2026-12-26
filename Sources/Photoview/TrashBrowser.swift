@@ -234,8 +234,8 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
             headerBar.topAnchor.constraint(equalTo: content.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 48),
-            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 76),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
+            heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 78),
             heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             rescan.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -16),
             rescan.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
@@ -517,9 +517,10 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         tf.lineBreakMode = .byTruncatingMiddle
         cell.addSubview(tf)
         cell.textField = tf
+        let trailingInset: CGFloat = id.rawValue == "where" ? -16 : -6
         NSLayoutConstraint.activate([
-            tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-            tf.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
+            tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            tf.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: trailingInset),
             tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
@@ -531,6 +532,9 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         let iv = NSImageView()
         iv.translatesAutoresizingMaskIntoConstraints = false
         iv.imageScaling = .scaleProportionallyUpOrDown
+        iv.wantsLayer = true
+        iv.layer?.cornerRadius = 5
+        iv.layer?.masksToBounds = true
         let tf = NSTextField(labelWithString: "")
         tf.translatesAutoresizingMaskIntoConstraints = false
         tf.lineBreakMode = .byTruncatingMiddle
@@ -539,12 +543,12 @@ final class TrashBrowserWindowController: NSWindowController, NSWindowDelegate, 
         cell.imageView = iv
         cell.textField = tf
         NSLayoutConstraint.activate([
-            iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            iv.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
             iv.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             iv.widthAnchor.constraint(equalToConstant: 36),
             iv.heightAnchor.constraint(equalToConstant: 36),
-            tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 8),
-            tf.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
+            tf.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 10),
+            tf.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
             tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell

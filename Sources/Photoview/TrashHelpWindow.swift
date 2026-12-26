@@ -38,7 +38,7 @@ final class TrashHelpWindowController: NSWindowController {
             headerBar.topAnchor.constraint(equalTo: container.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 44),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
             heading.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
             heading.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
@@ -98,7 +98,8 @@ final class TrashHelpWindowController: NSWindowController {
         stack.addArrangedSubview(browse)
 
         if let w = window {
-            w.setContentSize(NSSize(width: 580, height: stack.fittingSize.height + 84))
+            w.contentView?.layoutSubtreeIfNeeded()
+            w.setContentSize(NSSize(width: 580, height: stack.fittingSize.height + 80))
         }
     }
 

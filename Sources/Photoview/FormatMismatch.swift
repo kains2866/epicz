@@ -732,7 +732,7 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
             row.spacing = 6
             row.translatesAutoresizingMaskIntoConstraints = false
             listStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -16).isActive = true
+            row.widthAnchor.constraint(equalTo: listStack.widthAnchor, constant: -20).isActive = true
 
             rowChecks.append(check)
             rowTargets.append(targetLabel)
@@ -789,8 +789,8 @@ final class FormatMismatchWindowController: NSWindowController, NSWindowDelegate
             headerBar.topAnchor.constraint(equalTo: content.topAnchor),
             headerBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 44),
-            barTitle.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 72),
+            headerBar.heightAnchor.constraint(equalToConstant: 40),
+            barTitle.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 20),
             barTitle.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             headerLine.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
             headerLine.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
