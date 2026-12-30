@@ -40,6 +40,7 @@ final class IngestWindowController: NSWindowController, NSWindowDelegate {
     private let sequenceField = NSTextField(string: "1")
     private let skipExistingCheckbox = NSButton(checkboxWithTitle: L10n.t("ingest.skipExisting", "跳过目标位置已存在的相同文件"), target: nil, action: nil)
     private let openAfterCheckbox = NSButton(checkboxWithTitle: L10n.t("ingest.openAfter", "导入完成后在 epicz 中打开主目录"), target: nil, action: nil)
+    private let addToDeskCheckbox = NSButton(checkboxWithTitle: L10n.t("ingest.addToDesk", "添加到工作台项目"), target: nil, action: nil)
 
     private let previewLabel = NSTextField(wrappingLabelWithString: "")
     private let progressBar = NSProgressIndicator()
@@ -200,7 +201,7 @@ final class IngestWindowController: NSWindowController, NSWindowDelegate {
             row(L10n.t("ingest.backupDest", "备份位置:"), views: [secondaryField, chooseSecondaryButton]),
             row(L10n.t("ingest.folderLayout", "目录结构:"), views: [layoutPopup]),
             row(L10n.t("ingest.renameRule", "重命名规则:"), views: [renameOptions]),
-            row("", views: [skipExistingCheckbox, openAfterCheckbox]),
+            row("", views: [skipExistingCheckbox, openAfterCheckbox, addToDeskCheckbox]),
             previewBox,
             progressBar,
             buttons,
@@ -422,6 +423,7 @@ final class IngestWindowController: NSWindowController, NSWindowDelegate {
         let options = currentOptions()
         let plans = IngestPlanner.plan(units: scannedUnits, options: options)
         let shouldOpen = openAfterCheckbox.state == .on
+        let shouldAddToDesk = addToDeskCheckbox.state == .on
 
         isImporting = true
         importCancelled = AtomicFlag()
@@ -466,6 +468,12 @@ final class IngestWindowController: NSWindowController, NSWindowDelegate {
                             appDelegate.newViewerWindow().open(target)
                         }
                     }
+                    #if !FLIPIC_PRO
+                    if shouldAddToDesk {
+                        let target = result.sampleDestinationFolder ?? primary
+                        ProjectDesk.shared.addImportedFolder(target)
+                    }
+                    #endif
                 }
                 self.updateControlsState()
             }
