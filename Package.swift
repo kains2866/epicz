@@ -10,7 +10,7 @@ let sparkle = ProcessInfo.processInfo.environment["EPICZ_SPARKLE"] == "1"
 
 var appDependencies: [Target.Dependency] = [
     "EpiczLUTCore", "EpiczExportPresetsCore", "LibraryPicksCore", "LibrarySelectionBatchCore",
-    "PhotoSearchIndexCore", "PhotoKitProtocolCore", "CleanupCore"
+    "PhotoSearchIndexCore", "PhotoKitProtocolCore", "CleanupCore", "EpiczXMPCore", "EpiczIngestCore"
 ]
 var appSwiftSettings: [SwiftSetting] = [
     .unsafeFlags(["-Osize", "-cross-module-optimization"], .when(configuration: .release))
@@ -42,6 +42,8 @@ let package = Package(
         .target(name: "PhotoSearchIndexCore"),
         .target(name: "PhotoKitProtocolCore"),
         .target(name: "CleanupCore"),
+        .target(name: "EpiczXMPCore"),
+        .target(name: "EpiczIngestCore"),
         .executableTarget(
             name: "Flipic",
             dependencies: appDependencies,
@@ -57,6 +59,8 @@ let package = Package(
         .testTarget(name: "LibraryPicksCoreTests", dependencies: ["LibraryPicksCore"]),
         .testTarget(name: "LibrarySelectionBatchCoreTests", dependencies: ["LibrarySelectionBatchCore"]),
         .testTarget(name: "PhotoSearchIndexCoreTests", dependencies: ["PhotoSearchIndexCore"]),
-        .testTarget(name: "PhotoKitProtocolCoreTests", dependencies: ["PhotoKitProtocolCore"])
+        .testTarget(name: "PhotoKitProtocolCoreTests", dependencies: ["PhotoKitProtocolCore"]),
+        .testTarget(name: "EpiczXMPCoreTests", dependencies: ["EpiczXMPCore"]),
+        .testTarget(name: "EpiczIngestCoreTests", dependencies: ["EpiczIngestCore"])
     ] + binaryTargets
 )

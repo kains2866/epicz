@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showProSettings(_ sender: Any?) { SettingsWindowController.shared.show(.pro) }
     #endif
     @objc func openFolderPanel(_ sender: Any?) { newViewerWindow().openFolderPanel() }
+    @MainActor @objc func openIngestWindow(_ sender: Any?) { IngestWindowController.shared.showWindowAndRefresh() }
 
     @MainActor @objc func openSystemPhotoLibrary(_ sender: Any?) {
         let controller = ViewerCommandContext().target?.view.window?.windowController as? ViewerWindowController ?? newViewerWindow()
@@ -2200,6 +2201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.delegate = self
             item(m, L10n.t("menu.newWindow", "新建窗口"), #selector(AppDelegate.newWindowAction(_:)), "n").target = self
             item(m, L10n.t("menu.open", "打开…"), #selector(ViewerViewController.openFolderPanel(_:)), "o")
+            let ingest = item(m, L10n.t("ingest.menu", "从存储卡或文件夹导入…"), #selector(AppDelegate.openIngestWindow(_:)), "i")
+            ingest.keyEquivalentModifierMask = [.command, .shift]
+            ingest.target = self
             item(m, L10n.t("library.open", "打开系统照片图库"), #selector(openSystemPhotoLibrary(_:)))
             item(m, LibraryMembershipText.title(for: .add), #selector(SystemPhotoLibraryViewController.addPhotosToAlbum(_:)))
             item(m, LibraryMembershipText.title(for: .remove), #selector(SystemPhotoLibraryViewController.removePhotosFromAlbum(_:)))
@@ -2356,6 +2360,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(tagsItem)
             item(m, L10n.t("menu.mark", "标记这张"), #selector(ViewerViewController.toggleMark(_:)))
                 .identifier = NSUserInterfaceItemIdentifier("menu.mark")
+            item(m, L10n.t("xmp.menuExport", "导出挑片与标签到 XMP 旁车"), #selector(ViewerViewController.exportSelectionToXMP(_:)))
+            item(m, L10n.t("xmp.menuImport", "从 XMP 旁车导入挑片与标签"), #selector(ViewerViewController.importXMPForSelection(_:)))
             m.addItem(.separator())
             let filterItem = NSMenuItem(title: L10n.t("menu.ratingFilter", "只看星级"), action: nil, keyEquivalent: "")
             let filterMenu = NSMenu(title: filterItem.title)

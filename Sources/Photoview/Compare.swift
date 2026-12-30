@@ -11,6 +11,7 @@ final class ComparePane: NSView {
     var loadError: String?
     var previewOperation: Operation?
     var detailOperation: Operation?
+    var inspectGeneration = 0
     /// 按住 ⌥ 单独调过：相对大家共用的缩放和位置差多少，之后一起动时保持这个差
     var zoomRatio: CGFloat = 1
     var centerDelta: CGPoint = .zero
@@ -28,6 +29,28 @@ final class ComparePane: NSView {
     func resetAdjustment() {
         zoomRatio = 1
         centerDelta = .zero
+    }
+
+    @MainActor
+    func refreshInspect(clipping: Bool, peaking: Bool, showAF: Bool, queue: DispatchQueue) {
+        inspectGeneration += 1
+        let gen = inspectGeneration
+        let image = imageView.inspectedImage
+        let activeClipping = clipping && image != nil
+        let activePeaking = peaking && image != nil
+        if !activeClipping && !activePeaking { imageView.setInspectMask(nil) }
+        let afURL = showAF ? url : nil
+        if afURL == nil { imageView.setAFBoxes([]) }
+        guard activeClipping || activePeaking || afURL != nil else { return }
+        queue.async { [weak self] in
+            let mask = (activeClipping || activePeaking) ? image.flatMap { InspectMask.render($0, clipping: activeClipping, peaking: activePeaking) } : nil
+            let boxes = afURL.map { AFPointReader.read(url: $0) }
+            DispatchQueue.main.async {
+                guard let self, self.inspectGeneration == gen else { return }
+                if activeClipping || activePeaking { self.imageView.setInspectMask(mask) }
+                if let boxes { self.imageView.setAFBoxes(boxes) }
+            }
+        }
     }
 
     /// 共用的状态加上这一格自己的偏差
