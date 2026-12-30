@@ -2451,6 +2451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addMenu(L10n.t("menu.window", "窗口")) { m in
             item(m, L10n.t("menu.miniaturize", "最小化"), #selector(NSWindow.performMiniaturize(_:)), "m")
             item(m, L10n.t("menu.windowZoom", "缩放"), #selector(NSWindow.performZoom(_:)))
+            item(m, L10n.t("palette.menu", "命令面板…"), #selector(AppDelegate.showCommandPalette(_:)), "k").target = self
             item(m, L10n.t("menu.pin", "窗口置顶"), #selector(ViewerViewController.togglePinned(_:)))
             #if FLIPIC_PRO
             if WorkbenchFeature.isEnabled {
