@@ -2299,6 +2299,14 @@ final class ViewerViewController: NSViewController, GalleryHost {
         border == nil && !imageView.isHiddenOrHasHiddenAncestor
     }
 
+    var canInspectCompare: Bool {
+        mainViewerActive && !gallery.active && cleanup == nil && compareView != nil
+    }
+
+    var canInspectOverlay: Bool {
+        canInspectCanvas || canInspectCompare
+    }
+
     var canAddBorder: Bool { canEnter(.crop) }
 
     private var canUseLUTPanel: Bool {
@@ -6001,6 +6009,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
                     self.compareLoading = true
                     pane.imageView.set(image: detail, logicalSize: info.pixelSize, resetToFit: false, isNew: false)
                     self.compareLoading = false
+                    self.refreshComparePaneInspect(pane)
                 }
             }
             self.decodeQueue.addOperation(operation)
@@ -6032,6 +6041,7 @@ final class ViewerViewController: NSViewController, GalleryHost {
             pane.imageView.set(image: img, logicalSize: size, resetToFit: true, isNew: true)
             if let s = self.compareSynced ? self.compareState : previous { pane.imageView.applyViewState(s) }
             self.compareLoading = false
+            self.refreshComparePaneInspect(pane)
         }
         if let info = loader.cachedInfo(for: url),
            let hit = (largeGrid ? nil : loader.cachedFull(for: url)) ?? loader.cachedPreview(for: url, maxPixel: px, stamp: stamp),
@@ -7921,13 +7931,15 @@ extension ViewerViewController: NSMenuItemValidation {
             return canInspectCanvas
         } else if menuItem.action == #selector(toggleClipping(_:)) {
             menuItem.state = inspect.showClipping ? .on : .off
-            return canInspectCanvas
+            return canInspectOverlay
         } else if menuItem.action == #selector(toggleFocusPeaking(_:)) {
             menuItem.state = inspect.showPeaking ? .on : .off
-            return canInspectCanvas
+            return canInspectOverlay
         } else if menuItem.action == #selector(toggleAFPoint(_:)) {
             menuItem.state = inspect.showAF ? .on : .off
-            return canInspectCanvas
+            return canInspectOverlay
+        } else if menuItem.action == #selector(exportSelectionToXMP(_:)) || menuItem.action == #selector(importXMPForSelection(_:)) {
+            return mainViewerActive && cleanup == nil && folder.current != nil
         } else if menuItem.action == #selector(copyAllText(_:)) {
             return folder.current != nil && imageView.debugHasImage && mainViewerActive
         } else if menuItem.action == #selector(fixCurrentExtension(_:)) {
