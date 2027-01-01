@@ -43,7 +43,7 @@ private final class CleanupPanel: NSWindow {
     private var resumedCounts = (completed: 0, reused: 0, analyzed: 0, restored: 0)
     private var reloadTask: Task<Void, Never>?
     private var recoveryAttempts = 0
-    private enum ChangeRetry { case none, scheduled, manual }
+    private enum ChangeRetry { case none, scheduled, manual, interrupted }
     private var changeRetry = ChangeRetry.none
     private var pausedForChange = false
     private var deferredLibraryChange = false
@@ -778,6 +778,7 @@ private final class CleanupPanel: NSWindow {
     private func loadFailed(_ message: String) {
         refreshingLibrary = false
         stale = true
+        registeredScanner?.closeWindow(self, returning: nil)
         status.stringValue = message
         controls()
     }
@@ -785,6 +786,11 @@ private final class CleanupPanel: NSWindow {
     /// A Photos notification invalidates the displayed generation immediately.
     /// Only a fresh, unfiltered snapshot can reconnect the same comparison.
     func libraryChanged() {
+        if changeRetry == .interrupted || changeRetry == .manual {
+            // Only the scanner or an explicit rescan can end this wait.
+            if lostLibraryAccess { invalidate() }
+            return
+        }
         // During startup or a manual reload there is no run to invalidate yet.
         // Let the reservation finish and check the change before publishing any rows.
         if run == nil, !stale, !detached, onClose != nil, !full,
@@ -822,6 +828,11 @@ private final class CleanupPanel: NSWindow {
     private func recoverLibrary(_ reason: ChangeReason) {
         comparison.invalidatePreviews()
         undoDestinations.removeAll()
+        if let provider = run?.source.provider, !provider.isAvailable {
+            interruptReview(cleanupText("backgroundLibraryChanged"), interruptedRead: reason == .historyExpired)
+            registeredScanner?.scheduleAvailabilityRecovery()
+            return
+        }
         guard !detached, let scan = run, !full,
               case let .photos(provider, assets, title, nil, false) = scan.source,
               let history = assets.cleanupReloadScope, provider.permission == .allowed,
@@ -829,7 +840,7 @@ private final class CleanupPanel: NSWindow {
               history.scope == "all" || history.scope.hasPrefix("all:"),
               !provider.hasLimitedAccess, let namespace = scan.namespace, namespace == scan.source.namespace,
               namespace == "photos:" + history.libraryIdentifier, !scan.pendingReview.requiresRescan,
-              (!scan.stopped && !stale) || refreshingLibrary || reason != .notification || deferredLibraryChange || changeRetry == .manual else {
+              (!scan.stopped && !stale) || refreshingLibrary || reason != .notification || deferredLibraryChange else {
             invalidate()
             return
         }
@@ -880,6 +891,7 @@ private final class CleanupPanel: NSWindow {
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self, self.generation == token, !Task.isCancelled else { return }
             self.reloadTask = nil
+            guard provider.isAvailable else { self.recoverLibrary(.historyExpired); return }
             guard provider.permission == .allowed, !provider.hasLimitedAccess,
                   provider.cleanupNamespace.map({ "photos:" + $0 }) == namespace else {
                 self.invalidate(); return
@@ -898,6 +910,7 @@ private final class CleanupPanel: NSWindow {
             let reader = self.loader ?? provider
             reader.load(albumID: nil, sort: self.librarySort) { [weak self] _, fresh in
                 guard let self, self.generation == token else { return }
+                guard provider.isAvailable else { self.recoverLibrary(.historyExpired); return }
                 guard provider.permission == .allowed, !provider.hasLimitedAccess,
                       provider.cleanupNamespace.map({ "photos:" + $0 }) == namespace else {
                     self.invalidate(); return
@@ -991,7 +1004,7 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func backgroundSettingsChanged(_ notification: Notification) {
-        if changeRetry == .scheduled, registeredScanner?.changeRetryDelay(for: self) == nil {
+        if (changeRetry == .scheduled || changeRetry == .interrupted), registeredScanner?.requiresExclusiveIndex != true {
             waitForManualRescan()
             return
         }
@@ -1114,6 +1127,10 @@ private final class CleanupPanel: NSWindow {
                 self.invalidate(message: cleanupText("queueChanged"))
                 return
             }
+            if scan.source.provider?.isAvailable == false {
+                self.recoverLibrary(.historyExpired)
+                return
+            }
             if scan.source.namespace != scan.namespace || scan.source.provider.map({ $0.permission != .allowed }) == true {
                 self.invalidate()
                 return
@@ -1122,7 +1139,7 @@ private final class CleanupPanel: NSWindow {
                 self.recoverLibrary(.historyExpired)
                 return
             }
-            if scan.finished { self.registeredScanner?.releaseIndependentIndex(scan, owner: self) }
+            if scan.finished { self.registeredScanner?.releaseWindowIndex(self) }
             if scan.finished || (batch && scan.enumerating && scan.completed >= CleanupScanSession.batchSize) { self.recoveryAttempts = 0 }
             if self.refreshingLibrary {
                 // A full walk may take minutes. Publish the new scope in batches
@@ -1842,7 +1859,38 @@ private final class CleanupPanel: NSWindow {
     }
     func cleanupIndexWillChange() {
         guard onClose != nil else { return }
-        invalidate(message: cleanupText("backgroundIndexUnavailable"))
+        interruptReview(cleanupText("backgroundIndexUnavailable"))
+    }
+
+    private func interruptReview(_ message: String, interruptedRead: Bool = false) {
+        if changeRetry == .interrupted { return }
+        // A failed read sets stopped before its last update. An explicit Stop
+        // removes the update callback and must never take this recovery path.
+        let resume = managedScope && !detached && !full && !checking && !mutation.isBusy &&
+            run?.paused == false && (run?.stopped == false || refreshingLibrary || interruptedRead) &&
+            run?.pendingReview.requiresRescan == false
+        if run?.paused == true { pausedForChange = true }
+        invalidate(message: resume ? cleanupText("retryingChanges") : message)
+        if resume, run != nil { changeRetry = .interrupted }
+    }
+
+    func revalidateCleanupLibrary() {
+        guard managedScope, !detached, onClose != nil, let run, let provider = run.source.provider else { return }
+        guard provider.permission == .allowed, !provider.hasLimitedAccess else { invalidate(); return }
+        guard provider.isAvailable else { interruptReview(cleanupText("backgroundLibraryChanged")); return }
+        guard run.source.namespace == run.namespace else { invalidate(); return }
+        if changeRetry == .interrupted || changeRetry == .manual {
+            recoveryAttempts = 0
+            recoverLibrary(.historyExpired)
+        } else if !run.stopped, !run.historyCurrent {
+            libraryChanged()
+        }
+    }
+
+    private var lostLibraryAccess: Bool {
+        guard let run, let provider = run.source.provider else { return false }
+        return provider.permission != .allowed || provider.hasLimitedAccess ||
+            (provider.isAvailable && run.source.namespace != run.namespace)
     }
 
     func invalidate(message: String? = nil) {
@@ -1860,13 +1908,9 @@ private final class CleanupPanel: NSWindow {
         stopLoader()
         run?.logProgress("invalidated")
         run?.cancel(); stale = true
-        if let run, !pausedForChange, !deferredLibraryChange {
-            registeredScanner?.releaseIndependentIndex(run, owner: self)
-        }
         var explanation = message ?? cleanupText("changed")
         if pausedForChange { explanation = cleanupText("paused") + " · " + cleanupText("interrupted") }
-        if let run, run.source.provider != nil,
-            run.source.namespace != run.namespace || run.source.provider?.permission != .allowed || run.source.provider?.hasLimitedAccess == true {
+        if let run, lostLibraryAccess {
             pausedForChange = false
             explanation = run.source.provider?.permission != .allowed ? L10n.t("library.denied", "") : cleanupText("changed")
             focused = nil; current = nil; rows = []; selected = []; counts = [:]
@@ -1880,6 +1924,12 @@ private final class CleanupPanel: NSWindow {
             scopeTitle.toolTip = nil
             scope.selectedItem?.title = cleanupText("scope")
             gallery.clear(); comparison.clear()
+        }
+        if run == nil {
+            // The empty window must not block a review of the replacement library.
+            registeredScanner?.closeWindow(self, returning: nil)
+        } else if !pausedForChange && !deferredLibraryChange {
+            registeredScanner?.releaseWindowIndex(self)
         }
         notice.stringValue = libraryNotice(explanation)
         controls()

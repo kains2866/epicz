@@ -52,6 +52,7 @@ import CleanupCore
     private var canScanInBackground: Bool { windows.values.allSatisfy(\.releasedIndex) }
     private var suspended = [SuspendedReview]()
     private var observers = [NSObjectProtocol]()
+    private var wakeObserver: NSObjectProtocol?
     private var observingLibrary = false
     private var observingAvailability = false
     private var authorizing = false
@@ -148,16 +149,25 @@ import CleanupCore
                 MainActor.assumeIsolated { self?.settingsChanged(notification) }
             }
         }
+        // Waking a Mac does not necessarily bring epicz back to the foreground.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                                          object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.activated() }
+        }
         if enabled(), retention() != .disabled { observeAvailabilityIfNeeded() }
         schedule(after: delay)
     }
 
     func activated() {
         guard isStarted, !terminating, enabled() else { return }
-        // Permission changes must be applied even during the activation cooldown.
+        // Revalidate the existing review even during the activation cooldown.
+        revalidateManagedWindows()
         guard eligibility() != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if let lastActivation, now - lastActivation < 60 { return }
+        if let lastActivation, now - lastActivation < 60 {
+            guard canScanInBackground, run == nil, !loading, reload == nil, changeRecovery == nil,
+                  snapshot?.history.isCurrent() == false else { return }
+        }
         lastActivation = now
         consecutiveChanges = 0
         if run == nil, !loading, reload == nil { schedule(after: debounce) }
@@ -180,16 +190,18 @@ import CleanupCore
         let activeWindows = Array(windows.values)
         for session in activeWindows {
             guard let scan = session.run else { continue }
-            session.owner?.cleanupIndexWillChange()
             session.run = nil
+            session.owner?.cleanupIndexWillChange()
             queueDrain(scan, cancel: true)
         }
         await draining?.value
     }
 
     private func availabilityChanged() {
-        guard isStarted, !terminating else { return }
+        guard requiresExclusiveIndex, !terminating, !changingIndex else { return }
         stopBackground()
+        snapshot = nil
+        revalidateManagedWindows()
         statusText = cleanupText("backgroundLibraryChanged")
         scheduleAvailabilityRecovery()
     }
@@ -268,9 +280,8 @@ import CleanupCore
         }
     }
 
-    private func scheduleAvailabilityRecovery() {
-        availabilityRetry?.cancel()
-        guard isStarted, !terminating, enabled(), retention() != .disabled else { return }
+    func scheduleAvailabilityRecovery() {
+        guard availabilityRetry == nil, requiresExclusiveIndex, !terminating, !changingIndex else { return }
         availabilityRetry = Task { [weak self] in
             do { try await Task.sleep(for: self?.availabilityRetryDelay ?? .seconds(1)) } catch { return }
             guard let self, !Task.isCancelled else { return }
@@ -291,8 +302,10 @@ import CleanupCore
     }
 
     private func startIfEligible() async {
-        guard let library = eligibility(), canScanInBackground, !loading, run == nil else { return }
+        revalidateManagedWindows()
+        guard let library = eligibility() else { return }
         observeAvailabilityIfNeeded()
+        guard canScanInBackground, !loading, run == nil else { return }
         observeLibraryIfNeeded()
         let order = sort()
         if let snapshot, snapshot.sort == order, snapshot.revision == CleanupStorage.indexRevision,
@@ -330,18 +343,18 @@ import CleanupCore
 
     private static let maxConsecutiveChanges = 5
 
-    private func libraryChanged() {
-        guard eligibility() != nil else { return }
-        // The parent viewer can filter out changes outside its album while
-        // Cleanup owns All Photos. Forward only a newly expired window scan.
-        if !canScanInBackground {
-            for session in windows.values where session.managed {
-                guard let scan = session.run, !scan.stopped, !scan.historyCurrent else { continue }
-                session.owner?.libraryChanged()
-            }
-            return
+    // The parent viewer may filter out changes outside its album. A window
+    // can still own All Photos while its previous index ticket is draining.
+    private func revalidateManagedWindows() {
+        guard requiresExclusiveIndex, !terminating, !changingIndex else { return }
+        for session in windows.values where session.managed && !session.releasedIndex {
+            session.owner?.revalidateCleanupLibrary()
         }
-        guard !loading,
+    }
+
+    private func libraryChanged() {
+        revalidateManagedWindows()
+        guard eligibility() != nil, canScanInBackground, !loading,
               runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
         if run != nil { retryChange() }
         else if reload == nil, consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
@@ -468,17 +481,18 @@ import CleanupCore
         windows[ObjectIdentifier(owner)]?.run = scan
     }
 
-    // A finished folder, album or search review can keep displaying its own
-    // results without holding the index. A rescan reserves it again in openWindow.
-    func releaseIndependentIndex(_ scan: CleanupRun, owner: CleanupWindowController) {
-        guard let session = windows[ObjectIdentifier(owner)], !session.managed,
-              session.run === scan, scan.finished || scan.stopped else { return }
-        session.run = nil
+    // Finished independent reviews keep their window reservation, but can
+    // release the index until the user requests another scan.
+    func releaseWindowIndex(_ owner: CleanupWindowController) {
+        guard let session = windows[ObjectIdentifier(owner)], !session.releasedIndex, !session.managed else { return }
+        if let scan = session.run {
+            guard scan.finished || scan.stopped else { return }
+            session.run = nil
+            // Keep the update callback for pending review checks after completion.
+            if !scan.finished { queueDrain(scan, cancel: false) }
+            if scan.isFullVerification { snapshot = nil }
+        }
         session.releasedIndex = true
-        // A completed scan has already ended its ticket. Keep its update callback
-        // for pending review checks. Cancelled scans may still be writing.
-        if !scan.finished { queueDrain(scan, cancel: false) }
-        if scan.isFullVerification { snapshot = nil }
         if canScanInBackground && requiresExclusiveIndex { schedule(after: debounce) }
     }
 
@@ -575,6 +589,8 @@ import CleanupCore
         windows.removeAll()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        wakeObserver = nil
         stopAvailabilityObservation()
         if observingLibrary { provider.stop() }
         guard let draining else { return false }
