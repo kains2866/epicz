@@ -613,9 +613,9 @@ import PhotoKitProtocolCore
         let changingIndex = CleanupIndex(root: fixtures.appendingPathComponent("changing-index"), retention: .forever)
         let partial = CleanupLibraryReview(source: .photos(changing, liveAssets(4, 1, []), "All", nil, false), index: changingIndex)
         let interrupted = CleanupWindowController(parent: parent, library: partial) { _ in }
-        func waitForChange(_ condition: () -> Bool) async {
-            let end = Date().addingTimeInterval(4)
-            while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        func waitForChange(timeout: Duration = .seconds(4), _ condition: () -> Bool) async {
+            let end = ContinuousClock.now.advanced(by: timeout)
+            while !condition() && ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(10)) }
         }
         for enabled in [false, true] {
             let probe = SoakScanner(root: fixtures.appendingPathComponent("soak-\(enabled)"), items: 3, enabled: enabled)
@@ -626,12 +626,14 @@ import PhotoKitProtocolCore
                     metrics["completed"] as? Int == 1 && metrics["analyzed"] as? Int == 1
             }
             probe.start()
-            if enabled { await waitForChange { probe.metrics["snapshot"] as? Bool == true } }
+            // Unlike the stubbed library callbacks, this probe renders pixels
+            // and runs Vision under the background memory-pressure budget.
+            if enabled { await waitForChange(timeout: .seconds(30)) { probe.metrics["snapshot"] as? Bool == true } }
             else { try? await Task.sleep(for: .milliseconds(100)) }
             let metrics = probe.metrics
             check(enabled ? sawWork && metrics["analyzed"] as? Int == 3 && metrics["snapshot"] as? Bool == true :
                     !sawWork && metrics["starts"] as? Int == 0 && metrics["tickets"] as? Int == 0,
-                  "isolated pixel scanner follows the background setting (enabled=\(enabled))")
+                  "isolated pixel scanner follows the background setting (enabled=\(enabled), firstItem=\(sawWork), metrics=\(metrics))")
             await probe.stop()
         }
         let backgroundLibrary = SearchFakeLibrary()
