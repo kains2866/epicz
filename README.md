@@ -10,13 +10,13 @@ English · [简体中文](README.zh-CN.md)
 
 When two portraits look equally sharp at first glance, put them side by side and zoom in on the same detail. Once the edits come back, slide a divider across the original and the finished image to see what changed.
 
-[Download 1.0.88 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.88/epicz-1.0.88.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.88) · [Report an issue](https://github.com/kains2866/epicz/issues)
+[Download 1.0.89 for Mac](https://github.com/kains2866/epicz/releases/download/epicz-v1.0.89/epicz-1.0.89.dmg) · [Release notes and checksum](https://github.com/kains2866/epicz/releases/tag/epicz-v1.0.89) · [Report an issue](https://github.com/kains2866/epicz/issues)
 
 ## Open your first folder or album
 
 The same disk image runs on Apple silicon and Intel Macs with macOS 13 or later. Open the DMG and drag **epicz** into Applications.
 
-Version 1.0.88 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+Version 1.0.89 carries an Apple Development signature and has not been notarized by Apple. If macOS blocks the first launch, verify where you downloaded the app before choosing **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 Drop a photo or folder onto the window. Use `←` and `→` or the mouse wheel to move through the photos. Hold `⌘` while scrolling to zoom. To work with albums, choose **Open System Photo Library** on the start screen.
 
@@ -66,9 +66,15 @@ If a comparison shows **Preview only**, click **Retry** on that photo to reload 
 
 Choose **Verify all resources** to check every original, including those without a potential match. If you often rescan the same photos, enable **Settings → General → Cleanup Index**. The index is off by default. Clearing it preserves your review decisions.
 
-With the index enabled, you can resume a valid scan within five minutes of closing Cleanup. With full Photos access, epicz also saves the last completed **All Photos** scan on your Mac, including filenames, photo metadata and groups. A normal scan of unfiltered **All Photos** can sync changes automatically in the same library and sort order, including after a confirmed deletion. If the snapshot or change history is missing, epicz walks the library again and reuses matching analyses. Progress distinguishes resumed work, snapshot restores, cached analyses and new analyses. A paused scan waits for **Resume**. If Photos keeps changing, rescan once syncing settles.
+With the index enabled, you can resume a valid scan within five minutes of closing Cleanup. With full Photos access, epicz also saves the last completed **All Photos** scan on your Mac, including filenames, photo metadata and groups. A normal scan of unfiltered **All Photos** can sync changes automatically in the same library and sort order, including after a confirmed deletion. If the snapshot or change history is missing, epicz walks the library again and reuses matching analyses. Progress distinguishes resumed work, snapshot restores, cached analyses and new analyses. A paused scan waits for **Resume**.
 
-Under **Settings → General → Cleanup Index**, you can also allow Cleanup to scan the photo library in the background while the app is running. This option is off by default and requires cleanup index storage and full access to Photos. It keeps the snapshot of unfiltered **All Photos** current after you close Cleanup. Reopening Cleanup can reuse the scan or its saved results. Turn off background scanning to stop the scan and keep the index. **Clear Cleanup Index** also switches background scanning off and keeps your review decisions.
+Under **Settings → General → Cleanup Index**, you can also allow Cleanup to scan the photo library in the background while the app is running. This option is off by default and requires cleanup index storage and full access to Photos. It keeps the unfiltered **All Photos** snapshot current with the window open, minimized or closed. Reopening Cleanup can reuse the scan or its saved results.
+
+If Photos keeps changing while **All Photos** is open in Cleanup, the window waits one minute after three quick retries and tries again automatically. Choose **Rescan** to retry sooner. With background scanning off, rescan manually if prompted once syncing settles.
+
+With background scanning on, epicz checks for missed changes when your Mac wakes or the app becomes active. If a preview or original is unavailable locally, or the index cannot be saved, epicz retries after one minute and doubles the delay up to 32 minutes. Cleanup uses local resources only. It waits for Photos to download missing items and defers these retries during deletion checks.
+
+Album, search and folder scans take priority. After they finish, background scanning resumes for **All Photos** without changing the scope you’re reviewing. Turning off background scanning preserves the index. **Clear Cleanup Index** also switches background scanning off and keeps your review decisions.
 
 With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. Click **Unavailable** to see every pending photo whose preview or original couldn’t be read. Download the originals in Photos, then click **Retry** to check the pending list again. The main scan can stay paused.
 

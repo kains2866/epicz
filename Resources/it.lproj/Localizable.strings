@@ -178,6 +178,7 @@ Trascina una cartella o un'immagine per aprire";
 "cleanup.ui.restored" = "%d recuperate dalla scansione precedente";
 "cleanup.ui.analyzed" = "%d nuove analisi";
 "cleanup.ui.changing" = "La libreria continua a cambiare. Ripeti la scansione dopo la sincronizzazione.";
+"cleanup.ui.retryingChanges" = "La libreria si sta aggiornando. Il prossimo tentativo sarà automatico.";
 "cleanup.ui.interrupted" = "Libreria aggiornata. Nuovo controllo alla ripresa.";
 "cleanup.ui.queueChanged" = "Le foto da eliminare sono cambiate. Ripeti la scansione prima di eliminarle.";
 "cleanup.ui.remaining" = "%d gruppi da esaminare";

@@ -178,6 +178,7 @@ Déposez un dossier ou une image pour ouvrir";
 "cleanup.ui.restored" = "%d restaurées depuis l’instantané";
 "cleanup.ui.analyzed" = "%d nouvelles analyses";
 "cleanup.ui.changing" = "La photothèque change encore. Relancez l’analyse après la synchronisation.";
+"cleanup.ui.retryingChanges" = "La photothèque se met à jour. Un nouvel essai aura lieu automatiquement sous peu.";
 "cleanup.ui.interrupted" = "Photothèque mise à jour. Nouvelle vérification à la reprise.";
 "cleanup.ui.queueChanged" = "Les photos à supprimer ont changé. Relancez l’analyse avant la suppression.";
 "cleanup.ui.remaining" = "%d groupes à comparer";

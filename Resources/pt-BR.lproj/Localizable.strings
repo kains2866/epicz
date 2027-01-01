@@ -178,6 +178,7 @@ Arraste uma pasta ou imagem para abrir";
 "cleanup.ui.restored" = "%d recuperadas da análise anterior";
 "cleanup.ui.analyzed" = "%d novas análises";
 "cleanup.ui.changing" = "A fototeca ainda está mudando. Analise novamente após a sincronização.";
+"cleanup.ui.retryingChanges" = "A fototeca está sendo atualizada. Uma nova tentativa será feita automaticamente em breve.";
 "cleanup.ui.interrupted" = "Fototeca atualizada. Nova verificação ao retomar.";
 "cleanup.ui.queueChanged" = "As fotos pendentes mudaram. Analise novamente antes de apagar.";
 "cleanup.ui.remaining" = "%d grupos para revisar";

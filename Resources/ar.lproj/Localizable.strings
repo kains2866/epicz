@@ -178,6 +178,7 @@ Return  إعادة تسمية الصورة الحالية
 "cleanup.ui.restored" = "تمت استعادة %d من اللقطة";
 "cleanup.ui.analyzed" = "تم تحليل %d حديثًا";
 "cleanup.ui.changing" = "لا تزال المكتبة تتغير. أعد الفحص بعد انتهاء المزامنة.";
+"cleanup.ui.retryingChanges" = "لا يزال تحديث المكتبة جاريًا. ستتم إعادة المحاولة تلقائيًا بعد قليل.";
 "cleanup.ui.interrupted" = "تم تحديث المكتبة. ستتم إعادة التحقق عند الاستئناف.";
 "cleanup.ui.queueChanged" = "تغيرت الصور المعلقة للحذف. أعد الفحص قبل الحذف.";
 "cleanup.ui.remaining" = "مجموعات للمراجعة %d";

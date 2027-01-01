@@ -1,6 +1,9 @@
 #if DEBUG
 import AppKit
 import CleanupCore
+import CryptoKit
+import os
+import PhotoKitProtocolCore
 import Photos
 import SQLite3
 import XCTest
@@ -116,7 +119,7 @@ import XCTest
             let library = Library()
             library.analysisImage = try makeImage()
             var root: URL?
-            let scanner = try makeScanner(library, onRoot: { root = $0 })
+            let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(150), onRoot: { root = $0 })
             let initial = assets(for: library)
             let seed = CleanupRun(.photos(library, initial, "All", nil, false), full: false, index: scanner.index)
             seed.start()
@@ -148,7 +151,118 @@ import XCTest
             let saved = await CleanupSavedLibrary.decode(try XCTUnwrap(snapshot).contents, prefix: "photos:\(library.identifier):")
             XCTAssertEqual(saved?.ids.count, fail ? 1 : 0)
             XCTAssertEqual(library.analysisRequests, ["0"])
+            if fail {
+                XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER reject_delta", nil, nil, nil), SQLITE_OK)
+                try await waitUntil("retry after temporary publication failure", timeout: .seconds(2)) { library.loads.count == 2 }
+                library.loads[1].finish([], empty)
+                try await waitUntil("publish recovered checkpoint") { scanner.debugSnapshot && scanner.run == nil }
+                let recovered = await scanner.index.begin(namespace: "photos:\(library.identifier)")
+                let updated = try await scanner.index.snapshot(ticket: recovered)
+                await scanner.index.end(recovered)
+                XCTAssertEqual(updated?.token, Data([2]))
+                XCTAssertEqual(scanner.statusText, cleanupText("backgroundReady"))
+            }
         }
+    }
+
+    func testBackgroundRetriesMissingPreviewWithoutAnotherPhotosChange() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(80))
+        let initial = assets(for: library)
+        scanner.start(after: .zero)
+        try await supplyAssets(initial, to: library)
+        try await waitUntil("saved partial analysis") { scanner.debugSnapshot && scanner.run == nil }
+        XCTAssertEqual(scanner.progress?.analyzed, 0)
+        XCTAssertNotEqual(scanner.statusText, cleanupText("backgroundReady"))
+        XCTAssertEqual(library.analysisRequests, ["0"])
+        library.analysisImage = try makeImage()
+        try await waitUntil("locally available preview", timeout: .seconds(2)) { library.loads.count == 2 }
+        library.loads[1].finish([], initial)
+        try await waitUntil("retry saved") { scanner.progress?.analyzed == 1 && scanner.run == nil }
+        XCTAssertEqual(library.analysisRequests, ["0", "0"])
+        XCTAssertEqual(scanner.statusText, cleanupText("backgroundReady"))
+        XCTAssertFalse(library.requestedNetwork)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(library.loads.count, 2, "A complete snapshot should stay idle")
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testHiddenReviewRechecksOriginalsWithoutRepeatingAnalysisOrInterruptingChecks() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(80))
+        let pair = FakeAssets(count: 2, modificationDate: Date(timeIntervalSince1970: 42))
+        pair.cleanupHistory = assets(for: library).cleanupHistory
+        let (parent, window) = makeWindow(.photos(library, pair, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        window.window?.orderOut(nil)
+        try await waitUntil("two unresolved originals") { window.run?.finished == true }
+        XCTAssertEqual(window.run?.unavailable, 2)
+        let initialRequests = library.featureRequests
+        XCTAssertEqual(initialRequests, ["0", "1"])
+        window.checking = true
+        library.identity = LibraryResourceIdentity([.init(type: 1, format: "png", digest: SHA256.hash(data: Data([42])))])
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertFalse(window.stale)
+        XCTAssertTrue(library.loads.isEmpty)
+        window.checking = false
+        try await waitUntil("deferred original check", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], pair)
+        try await waitUntil("resolved originals") { window.run?.finished == true && !window.stale }
+        XCTAssertEqual(window.run?.unavailable, 0)
+        XCTAssertEqual(window.run?.session.duplicates.values.first?.count, 2)
+        XCTAssertEqual(window.run?.analyzed, 0)
+        XCTAssertEqual(library.featureRequests, initialRequests)
+        XCTAssertFalse(library.requestedNetwork)
+        XCTAssertNil(scanner.run)
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testDisablingBackgroundCancelsIncompleteSnapshotRetry() async throws {
+        let library = Library()
+        var enabled = true
+        let scanner = try makeScanner(library, enabled: { enabled }, changeRecoveryDelay: .milliseconds(80))
+        scanner.start(after: .zero)
+        try await supplyAssets(assets(for: library), to: library)
+        try await waitUntil("partial snapshot") { scanner.debugSnapshot && scanner.run == nil }
+        enabled = false
+        NotificationCenter.default.post(name: CleanupStorage.backgroundScanDidChange, object: nil)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(library.loads.count, 1)
+        XCTAssertNil(scanner.statusText)
+        XCTAssertNil(scanner.run)
+    }
+
+    func testChangingDefaultSortLetsBackgroundUseNewOrderWithoutRetargetingReview() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        var order = sort
+        let scanner = try makeScanner(library, defaultSort: { order })
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("review uses original sort") { window.run?.finished == true }
+        let review = window.run
+        order = LibrarySortOrder(key: .modificationDate, reversed: false)
+        NotificationCenter.default.post(name: SettingsWindowController.didChange, object: nil,
+                                        userInfo: ["what": ViewerSettingsChange.sort.rawValue])
+        try await waitUntil("maintain new default sort", timeout: .seconds(2)) { library.loads.count == 1 }
+        XCTAssertEqual(library.loads[0].sort, order)
+        let fresh = assets(for: library)
+        fresh.cleanupHistory = CleanupHistory(scope: "all:\(order.key.rawValue):forward", libraryIdentifier: library.identifier,
+                                              token: Data([1]), changes: { _ in [] }, isCurrent: { true })
+        library.loads[0].finish([], fresh)
+        try await waitUntil("new order persisted") { scanner.debugSnapshot }
+        XCTAssertTrue(window.run === review && !window.stale)
+        XCTAssertEqual(window.librarySort, sort)
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+        library.permission = .denied
+        scanner.activated()
+        XCTAssertTrue(window.stale && window.run == nil && window.decisions == nil)
+        XCTAssertFalse(window.canDelete)
     }
 
     func testClosingParentReturnsTheSamePausedRunToBackground() async throws {
@@ -219,6 +333,104 @@ import XCTest
         }
     }
 
+    func testRapidPermissionRecoveryBypassesActivationCooldown() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        scanner.activated()
+        try await waitUntil("initial background read") { library.loads.count == 1 }
+        library.permission = .denied
+        scanner.activated()
+        library.loads[0].finish([], assets(for: library))
+        XCTAssertNil(scanner.run)
+        library.permission = .allowed
+        scanner.activated()
+        try await waitUntil("permission restored", timeout: .seconds(1)) { library.loads.count == 2 }
+        XCTAssertEqual(library.authorizations, 0)
+        XCTAssertTrue(library.analysisRequests.isEmpty)
+    }
+
+    func testActivationRechecksCompletedBackgroundSnapshotInsideCooldown() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let initial = assets(for: library)
+        let current = OSAllocatedUnfairLock(initialState: true)
+        initial.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([1]), changes: { _ in nil }, isCurrent: { current.withLock { $0 } })
+        scanner.start(after: .zero)
+        scanner.activated()
+        try await supplyAssets(initial, to: library)
+        try await waitUntil("saved background snapshot") { scanner.debugSnapshot }
+        current.withLock { $0 = false }
+        scanner.activated()
+        try await waitUntil("expired snapshot refreshed without notification", timeout: .seconds(1)) { library.loads.count == 2 }
+    }
+
+    func testWakeRechecksSnapshotEvenIfAppStaysInBackground() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let initial = assets(for: library)
+        let current = OSAllocatedUnfairLock(initialState: true)
+        initial.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([1]), changes: { _ in nil }, isCurrent: { current.withLock { $0 } })
+        scanner.start(after: .zero)
+        try await supplyAssets(initial, to: library)
+        try await waitUntil("initial background snapshot") { scanner.debugSnapshot }
+        let center = NSWorkspace.shared.notificationCenter
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(library.loads.count, 1)
+        current.withLock { $0 = false }
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await waitUntil("expired snapshot after wake", timeout: .seconds(1)) { library.loads.count == 2 }
+    }
+
+    func testLibrarySwitchDuringLoadDiscardsOldCallbackAndStartsFreshRead() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        try await waitUntil("initial background read") { library.loads.count == 1 }
+        let old = assets(for: library)
+        library.identifier = "replacement-\(UUID())"
+        library.loads[0].finish([], old)
+        XCTAssertNil(scanner.run)
+        try await waitUntil("read replacement library without another notification", timeout: .seconds(1)) { library.loads.count == 2 }
+        library.loads[1].finish([], assets(for: library))
+        XCTAssertEqual(scanner.run?.namespace, "photos:" + library.identifier)
+        try await waitUntil("new snapshot published") { scanner.debugSnapshot }
+        XCTAssertEqual(library.analysisRequests, ["0"])
+    }
+
+    func testMissingLibraryIdentityRetriesWithoutReadingUnidentifiedAssets() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library, availabilityRetryDelay: .milliseconds(20), changeRecoveryDelay: .milliseconds(40))
+        let identifier = library.identifier
+        library.identifier = ""
+        scanner.start(after: .zero)
+        try await waitUntil("missing identity") { scanner.statusText == cleanupText("backgroundLibraryChanged") }
+        XCTAssertTrue(library.loads.isEmpty)
+        library.identifier = identifier
+        try await waitUntil("identifier becomes available", timeout: .seconds(1)) { library.loads.count == 1 }
+        XCTAssertNil(scanner.run)
+    }
+
+    func testContinuousNotificationsCannotPostponePendingRetryIndefinitely() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library, debounce: .milliseconds(100))
+        scanner.start(after: .zero)
+        try await waitUntil("initial read") { library.loads.count == 1 }
+        library.loads[0].finish([], FakeAssets(count: 0))
+        let changed = try XCTUnwrap(library.changeHandler)
+        for _ in 0..<12 {
+            changed(nil)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(library.loads.count, 2, "Repeated notifications must share the scheduled retry")
+    }
+
     func testIndependentForegroundWaitsForCancelledBackgroundScanToDrain() async throws {
         let library = Library()
         library.holdFilename = true
@@ -245,6 +457,20 @@ import XCTest
         XCTAssertNil(scanner.run)
         XCTAssertFalse(window.run === background)
         try await waitUntil("independent foreground scan completes") { window.run?.finished == true }
+
+        try await waitUntil("background resumes while search results stay open") { library.loads.count == 2 }
+        let load = try XCTUnwrap(library.loads.last)
+        XCTAssertNil(load.album)
+        library.analysisImage = try makeImage()
+        load.finish([], assets(for: library))
+        try await waitUntil("independent review permits a background snapshot") {
+            scanner.statusText == cleanupText("backgroundReady") && scanner.run == nil
+        }
+        XCTAssertEqual(scanner.progress?.checked, 1)
+        XCTAssertEqual(scanner.progress?.analyzed, 1)
+        XCTAssertEqual(window.run?.total, 0)
+        XCTAssertNotNil(window.run?.update, "Pending review checks must still be able to refresh the window")
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
     }
 
     func testOpeningManagedWindowRecoversAfterBackgroundHistoryUnavailable() async throws {
@@ -305,6 +531,360 @@ import XCTest
         XCTAssertEqual(saved?.token, try XCTUnwrap(current.cleanupHistory).token)
     }
 
+    func testClosingWindowBeforeBackgroundStartupKeepsObservingTheLibrary() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("window completes before deferred startup") { window.run?.finished == true }
+        window.finish(nil)
+        try await waitUntil("snapshot handoff") { scanner.statusText == cleanupText("backgroundReady") }
+        XCTAssertTrue(library.isObserving)
+        XCTAssertTrue(library.loads.isEmpty)
+    }
+
+    func testChangeWhileWindowIsOpeningDoesNotStrandTheScanner() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let lagging = assets(for: library)
+        lagging.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(lagging.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([0]), changes: { _ in nil }, isCurrent: { false })
+        let (parent, window) = makeWindow(.photos(library, lagging, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        window.libraryChanged()
+        XCTAssertNotEqual(window.notice.stringValue, cleanupText("changed"))
+        try await supplyAssets(assets(for: library), to: library)
+        try await waitUntil("fresh window snapshot") { window.run?.finished == true && !window.stale }
+        XCTAssertTrue(window.run?.snapshotPersisted == true)
+        XCTAssertEqual(library.loads.count, 1)
+        XCTAssertNil(scanner.run)
+    }
+
+    func testRetentionChangeResumesOpenReviewAfterIndexDrains() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        let original = window.run
+        await scanner.stopForIndexChange()
+        XCTAssertTrue(window.stale && !window.canDelete)
+        XCTAssertTrue(library.loads.isEmpty)
+        try await scanner.index.applyRetention(.forever)
+        NotificationCenter.default.post(name: CleanupStorage.didChangeIndex, object: nil)
+        try await waitUntil("window reopens index after retention change", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], assets(for: library))
+        try await waitUntil("window restores its scope") { !window.stale && window.run?.finished == true }
+        XCTAssertFalse(original === window.run)
+        XCTAssertTrue(window.run?.snapshotPersisted == true)
+        XCTAssertNil(scanner.run)
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testUnavailableLibraryRestoresOpenReviewWithoutReadingWhileOffline() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library, availabilityRetryDelay: .milliseconds(20))
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        library.isAvailable = false
+        library.availabilityHandler?()
+        try await waitUntil("availability event") { scanner.statusText == cleanupText("backgroundLibraryChanged") }
+        XCTAssertTrue(window.stale && !window.canDelete)
+        window.libraryChanged()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(library.loads.isEmpty)
+        library.isAvailable = true
+        try await waitUntil("same library becomes available", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], assets(for: library))
+        try await waitUntil("same review recovers") { !window.stale && window.run?.finished == true }
+        XCTAssertNil(scanner.run)
+        XCTAssertEqual(library.loads.count, 1)
+    }
+
+    func testAvailabilityLossDetectedByActiveReadCanRecoverBeforeObserverFires() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        library.holdFilename = true
+        let scanner = try makeScanner(library, availabilityRetryDelay: .milliseconds(20))
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { library.releaseFilename(); parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("pending read") { library.pendingFilename != nil }
+        library.isAvailable = false
+        library.releaseFilename()
+        try await waitUntil("read interrupted", timeout: .seconds(2)) { window.stale }
+        XCTAssertFalse(window.canDelete)
+        library.isAvailable = true
+        try await waitUntil("retry interrupted read", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], assets(for: library))
+        try await waitUntil("recovered review") { !window.stale && window.run?.finished == true }
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testDisablingBackgroundDuringAvailabilityLossCancelsRecoveryNotice() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        var enabled = true
+        let scanner = try makeScanner(library, enabled: { enabled }, availabilityRetryDelay: .milliseconds(20))
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        library.isAvailable = false
+        library.availabilityHandler?()
+        try await waitUntil("window interrupted") { window.stale }
+        enabled = false
+        NotificationCenter.default.post(name: CleanupStorage.backgroundScanDidChange, object: nil)
+        library.isAvailable = true
+        window.libraryChanged()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(library.loads.isEmpty)
+        XCTAssertNotEqual(window.notice.stringValue, cleanupText("retryingChanges"))
+        enabled = true
+        NotificationCenter.default.post(name: CleanupStorage.backgroundScanDidChange, object: nil)
+        try await waitUntil("background re-enabled", timeout: .seconds(2)) { library.loads.count == 1 }
+    }
+
+    func testActivationRechecksWindowHistoryEvenInsideCooldown() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let initial = assets(for: library)
+        let (parent, window) = makeWindow(.photos(library, initial, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        scanner.activated()
+        XCTAssertFalse(window.stale)
+        initial.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([1]), changes: { _ in nil }, isCurrent: { false })
+        scanner.activated()
+        try await waitUntil("activation catches a missed notification", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], assets(for: library))
+        try await waitUntil("window recovers after activation") { !window.stale && window.run?.finished == true }
+        XCTAssertNil(scanner.run)
+    }
+
+    func testSwitchingLibrariesRevokesOpenReviewWithoutBlockingNewLibrary() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        library.identifier = "replacement-\(UUID())"
+        scanner.activated()
+        XCTAssertTrue(window.stale && !window.canDelete && window.run == nil && window.decisions == nil)
+        try await waitUntil("new library can scan independently", timeout: .seconds(2)) { library.loads.count == 1 }
+        library.loads[0].finish([], assets(for: library))
+        try await waitUntil("new library snapshot saved") { scanner.debugSnapshot }
+        XCTAssertNil(window.run, "Never retarget the previous review to another library")
+        let (nextParent, nextWindow) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { nextParent.close() }
+        nextWindow.present()
+        try await waitUntil("open the replacement library") { nextWindow.run != nil || nextWindow.stale }
+        XCTAssertEqual(nextWindow.run?.namespace, "photos:" + library.identifier)
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testAllPhotosWindowReceivesChangesOutsideTheParentAlbum() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        let initial = assets(for: library)
+        let (parent, window) = makeWindow(.photos(library, initial, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+
+        // A viewer scoped to an album can suppress a notification for a photo
+        // outside that album, even while Cleanup is reviewing All Photos.
+        let changed = try XCTUnwrap(library.changeHandler)
+        changed(nil)
+        XCTAssertFalse(window.stale, "An unchanged history should not interrupt review")
+        let next = FakeAssets(count: 2, modificationDate: Date(timeIntervalSince1970: 42))
+        next.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([2]), delta: { _ in CleanupDelta(inserted: ["1"]) },
+            isCurrent: { true })
+        initial.cleanupHistory = next.cleanupHistory
+        changed(nil)
+        XCTAssertTrue(window.stale)
+        try await supplyAssets(next, to: library)
+        try await waitUntil("the window handles the background notification") {
+            !window.stale && window.run?.finished == true
+        }
+        XCTAssertEqual(window.run?.completed, 2)
+        XCTAssertTrue(window.run?.snapshotPersisted == true)
+        XCTAssertEqual(library.loads.count, 1)
+        XCTAssertNil(scanner.run)
+    }
+
+    func testOpenWindowRecoversAfterRepeatedChangesWithoutAnotherNotification() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        library.identity = LibraryResourceIdentity([.init(type: 1, format: "png", digest: SHA256.hash(data: Data([42])))])
+        let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(80))
+        let initial = assets(for: library)
+        let (parent, window) = makeWindow(.photos(library, initial, "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        window.window?.orderOut(nil)
+
+        try await exhaustWindowRetries(window, library: library)
+        window.libraryChanged()
+        window.libraryChanged()
+        XCTAssertTrue(window.stale)
+        XCTAssertFalse(window.canDelete)
+        XCTAssertEqual(window.notice.stringValue, cleanupText("retryingChanges"))
+        XCTAssertFalse(window.debugProgressText.contains(cleanupText("stopped")))
+        XCTAssertEqual(library.loads.count, 3)
+        try await waitUntil("one automatic retry while the window remains hidden") { library.loads.count == 4 }
+        XCTAssertNil(scanner.run)
+        XCTAssertEqual(scanner.debugRunCount, 1)
+        let next = FakeAssets(count: 2, modificationDate: Date(timeIntervalSince1970: 42))
+        next.cleanupHistory = CleanupHistory(scope: try XCTUnwrap(initial.cleanupHistory).scope,
+            libraryIdentifier: library.identifier, token: Data([2]), delta: { _ in CleanupDelta(inserted: ["1"]) },
+            isCurrent: { true })
+        library.loads.last?.finish([], next)
+        try await waitUntil("new photo compared and saved") { !window.stale && window.run?.finished == true }
+        XCTAssertEqual(window.run?.completed, 2)
+        XCTAssertEqual(window.run?.refreshedCount, 1)
+        XCTAssertEqual(window.run?.analyzed, 1)
+        XCTAssertEqual(window.run?.session.duplicates.values.first?.count, 2)
+        XCTAssertTrue(window.decisions?.staged.isEmpty == true)
+        XCTAssertTrue(window.run?.snapshotPersisted == true)
+        XCTAssertTrue(window.notice.stringValue.isEmpty)
+        XCTAssertEqual(library.loads.count, 4)
+        XCTAssertNil(scanner.run)
+    }
+
+    func testTurningOffBackgroundScanningCancelsOpenWindowRetry() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        var enabled = true
+        let scanner = try makeScanner(library, enabled: { enabled }, changeRecoveryDelay: .milliseconds(50))
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        try await exhaustWindowRetries(window, library: library)
+        XCTAssertEqual(window.notice.stringValue, cleanupText("retryingChanges"))
+        enabled = false
+        NotificationCenter.default.post(name: CleanupStorage.backgroundScanDidChange, object: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(library.loads.count, 3)
+        XCTAssertTrue(window.stale)
+        XCTAssertEqual(window.notice.stringValue, cleanupText("changing"))
+        enabled = true
+        NotificationCenter.default.post(name: CleanupStorage.backgroundScanDidChange, object: nil)
+        try await waitUntil("re-enabling background scanning resumes the open window") { library.loads.count == 4 }
+        library.loads.last?.finish([], assets(for: library))
+        try await waitUntil("re-enabled window publishes current results") { window.run?.finished == true && !window.stale }
+    }
+
+    func testClosingDuringCooldownHandsOffOnceAndCancelsWindowRetry() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(100))
+        let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+        defer { parent.close() }
+        scanner.start(after: .seconds(30))
+        window.present()
+        try await waitUntil("initial window snapshot") { window.run?.finished == true }
+        try await exhaustWindowRetries(window, library: library)
+        window.finish(nil)
+        try await waitUntil("background takes over after close") { library.loads.count == 4 }
+        library.loads.last?.finish([], assets(for: library))
+        try await waitUntil("background publishes after close") { scanner.debugSnapshot }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(library.loads.count, 4)
+        XCTAssertEqual(scanner.debugRunCount, 0)
+        XCTAssertEqual(scanner.index.debugDiagnostics().peakTickets, 1)
+    }
+
+    func testDelayedRetryRechecksPermissionAndLibraryBeforeLoading() async throws {
+        for revokePermission in [true, false] {
+            let library = Library()
+            library.analysisImage = try makeImage()
+            let scanner = try makeScanner(library, debounce: .milliseconds(200), changeRecoveryDelay: .milliseconds(80))
+            let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+            defer { parent.close() }
+            scanner.start(after: .seconds(30))
+            window.present()
+            try await waitUntil("initial window snapshot") { window.run?.finished == true }
+            try await exhaustWindowRetries(window, library: library)
+            if revokePermission { library.permission = .denied }
+            else { library.identifier = "another-library" }
+            try await waitUntil("discard previous library") { window.run == nil }
+            XCTAssertTrue(window.stale && window.rows.isEmpty && !window.canDelete)
+            XCTAssertNil(window.decisions)
+            XCTAssertEqual(library.loads.count, 3)
+            XCTAssertEqual(library.authorizations, 0)
+            if !revokePermission {
+                try await waitUntil("replacement library read belongs to the background scanner") { library.loads.count == 4 }
+                library.loads[3].finish([], assets(for: library))
+                XCTAssertEqual(scanner.run?.namespace, "photos:another-library")
+                XCTAssertNil(window.run)
+            }
+        }
+    }
+
+    func testManualPauseAndStopSurviveNotificationsWithBackgroundEnabled() async throws {
+        for pause in [true, false] {
+            let library = Library()
+            library.holdFilename = true
+            let scanner = try makeScanner(library, changeRecoveryDelay: .milliseconds(10))
+            let (parent, window) = makeWindow(.photos(library, assets(for: library), "All Photos", nil, false), scanner: scanner)
+            defer { library.releaseFilename(); parent.close() }
+            scanner.start(after: .seconds(30))
+            window.present()
+            try await waitUntil("active review") { library.pendingFilename != nil }
+            if pause { window.run?.paused = true }
+            else { window.performReviewAction("stop") }
+            window.libraryChanged()
+            library.releaseFilename()
+            window.libraryChanged()
+            await scanner.stopForIndexChange()
+            NotificationCenter.default.post(name: CleanupStorage.didChangeIndex, object: nil)
+            scanner.activated()
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertTrue(window.stale && !window.refreshingLibrary && !window.canDelete)
+            XCTAssertTrue(library.loads.isEmpty)
+            XCTAssertNil(scanner.run)
+        }
+    }
+
+    private func exhaustWindowRetries(_ window: CleanupWindowController, library: Library) async throws {
+        window.libraryChanged()
+        for attempt in 1...3 {
+            try await waitUntil("window reload \(attempt)") { library.loads.count == attempt }
+            // PhotoKit drops the history when another sync arrives during the fetch.
+            library.loads.last?.finish([], FakeAssets(count: 1))
+        }
+    }
+
     func testOpeningWindowWithLaggingAllPhotosStillTakesFreshBackgroundRun() async throws {
         let library = Library()
         library.analysisImage = try makeImage()
@@ -335,6 +915,8 @@ import XCTest
     private func makeScanner(_ library: Library,
                              enabled: @escaping @MainActor () -> Bool = { true },
                              providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
+                             defaultSort: (@MainActor () -> LibrarySortOrder)? = nil,
+                             debounce: Duration = .milliseconds(1),
                              availabilityRetryDelay: Duration = .seconds(1),
                              changeRecoveryDelay: Duration = .seconds(60),
                              onRoot: (URL) -> Void = { _ in }) throws -> CleanupBackgroundScanner {
@@ -345,7 +927,7 @@ import XCTest
                                  trash: { try FileManager.default.removeItem(at: $0) })
         let scanner = CleanupBackgroundScanner(provider: providerFactory == nil ? library : nil,
                                                providerFactory: providerFactory, index: index, enabled: enabled,
-                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1),
+                                               retention: { .sevenDays }, sort: defaultSort ?? { [sort] in sort }, debounce: debounce,
                                                availabilityRetryDelay: availabilityRetryDelay,
                                                changeRecoveryDelay: changeRecoveryDelay)
         addTeardownBlock {
@@ -389,10 +971,10 @@ import XCTest
         return (parent, window)
     }
 
-    private func waitUntil(_ description: String, file: StaticString = #filePath, line: UInt = #line,
+    private func waitUntil(_ description: String, timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line,
                            _ ready: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(10))
+        let deadline = clock.now.advanced(by: timeout)
         while !ready() {
             guard clock.now < deadline else {
                 XCTFail("Timed out waiting for \(description)", file: file, line: line)
@@ -419,10 +1001,14 @@ import XCTest
         var authorizations = 0
         var authorization: ((LibraryPermission) -> Void)?
         var availabilityHandler: (() -> Void)?
-        var isObserving = false
+        var changeHandler: ((Set<String>?) -> Void)?
+        var isObserving: Bool { changeHandler != nil }
         var loads: [(album: String?, sort: LibrarySortOrder, finish: ([LibraryAlbum], LibraryAssets) -> Void)] = []
         var analysisRequests = [String]()
+        var featureRequests = [String]()
+        var requestedNetwork = false
         var analysisImage: CGImage?
+        var identity: LibraryResourceIdentity?
         var holdFilename = false
         var pendingFilename: ((String?) -> Void)?
 
@@ -432,8 +1018,8 @@ import XCTest
         }
         func observeAvailability(_ changed: @escaping () -> Void) { availabilityHandler = changed }
         func stopAvailabilityObservation() { availabilityHandler = nil }
-        func observe(_ changed: @escaping (Set<String>?) -> Void) { isObserving = true }
-        func stop() { isObserving = false }
+        func observe(_ changed: @escaping (Set<String>?) -> Void) { changeHandler = changed }
+        func stop() { changeHandler = nil }
         func isCurrent(_ item: LibraryImageItem) -> Bool { permission == .allowed }
         func load(albumID: String?, completion: @escaping ([LibraryAlbum], LibraryAssets) -> Void) {
             load(albumID: albumID, sort: LibrarySortOrder(), completion: completion)
@@ -452,10 +1038,13 @@ import XCTest
             completion?("fixture.jpg")
         }
         func reviewCandidate(for item: LibraryImageItem) async -> String? { "fixture" }
+        func reviewIdentity(for item: LibraryImageItem) async -> LibraryResourceIdentity? { identity }
         func request(item: LibraryImageItem, size: CGSize, version: PHImageRequestOptionsVersion,
                      resize: PHImageRequestOptionsResizeMode, network: Bool, progress: @escaping (Double) -> Void,
                      completion: @escaping (LibraryImageResult, CGSize?) -> Void) -> Int32 {
             analysisRequests.append(item.id)
+            if size.width == CleanupScanner.analysisMaxPixel { featureRequests.append(item.id) }
+            if network { requestedNetwork = true }
             completion(analysisImage.map { .image($0, final: true) } ?? .failure, nil)
             return Int32(analysisRequests.count)
         }

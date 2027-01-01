@@ -280,6 +280,13 @@ extension LibraryAssets {
     var photoCount: Int { (0..<count).lazy.filter { !self.item(at: $0).isVideo }.count }
     var cleanupHistory: CleanupHistory? { nil }
 
+    // A fetch interrupted by a library change can be repeated in the same scope.
+    // It has no usable checkpoint for comparisons, publishing or deletion.
+    var cleanupReloadScope: (libraryIdentifier: String, scope: String)? {
+        if let history = cleanupHistory, !history.token.isEmpty { return (history.libraryIdentifier, history.scope) }
+        return (self as? PhotoSnapshot)?.interruptedScope
+    }
+
     func dateValues(for sort: LibrarySortOrder) -> [Date?] {
         guard sort.key == .captureDate || sort.key == .modificationDate else { return [] }
         return (0..<count).map { index in
@@ -790,6 +797,7 @@ private struct PhotoSnapshot: LibraryAssets {
     let sortIndex: PhotoSortIndex?
     let reversed: Bool
     let cleanupHistory: CleanupHistory?
+    let interruptedScope: (libraryIdentifier: String, scope: String)?
     let captureDates: [Date?]?
     let modificationDates: [Date?]?
     // PhotoKit tracks changes to outstanding fetches. Retain folder membership fetches
@@ -1123,16 +1131,19 @@ final class SystemPhotoLibrarySource: SystemLibraryProviding, LibraryLivePhotoPr
                 }
             }
             guard !operation.isCancelled else { return }
+            let stableHistory = history?.isCurrent() == true ? history : nil
             let snapshot = PhotoSnapshot(result: result, access: access, count: result?.count ?? 0,
                                          sortIndex: sortIndex, reversed: sort.key == .libraryOrder && sort.reversed,
-                                         cleanupHistory: history?.isCurrent() == true ? history : nil,
+                                         cleanupHistory: stableHistory,
+                                         interruptedScope: stableHistory == nil ? history.map { ($0.libraryIdentifier, $0.scope) } : nil,
                                          captureDates: captureDates, modificationDates: modificationDates,
                                          collections: collectionResults)
             DispatchQueue.main.async { [weak self, albums, nextNames] in
                 guard let self, self.loadOperation === operation else { return }
                 self.loadOperation = nil
                 if !cleanupOnly { self.observedSnapshot = snapshot }
-                if !cleanupOnly, revision == self.loadCacheRevision, status == access.status, hasAccess {
+                if !cleanupOnly, revision == self.loadCacheRevision, status == access.status, hasAccess,
+                   snapshot.interruptedScope == nil {
                     self.cachedLoad = CachedLoad(albumID: albumID, sort: sort, status: status,
                                                  albums: albums, snapshot: snapshot)
                 }
