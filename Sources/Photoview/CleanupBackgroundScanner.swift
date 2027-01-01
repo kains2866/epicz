@@ -227,20 +227,30 @@ import CleanupCore
         guard provider.permission == .allowed, !provider.hasLimitedAccess else {
             stopBackground()
             snapshot = nil
+            progress = nil
+            lastActivation = nil
             statusText = cleanupText(provider.hasLimitedAccess ? "backgroundLimited" : "backgroundPermission")
             return nil
         }
         guard let identifier = provider.cleanupNamespace, !identifier.isEmpty else {
             stopBackground()
             snapshot = nil
+            progress = nil
             statusText = cleanupText("backgroundLibraryChanged")
+            // PhotoKit may be available before the system library has an ID.
+            scheduleChangeRecovery()
             return nil
         }
         if let library, library != identifier {
             stopBackground()
             snapshot = nil
+            progress = nil
+            consecutiveChanges = 0
             statusText = cleanupText("backgroundLibraryChanged")
             self.library = identifier
+            // The switch may only be discovered by the previous load's callback.
+            // That callback must discard its result and cannot start the new run.
+            if canScanInBackground { schedule(after: debounce) }
             return identifier
         }
         library = identifier
@@ -334,7 +344,7 @@ import CleanupCore
         guard !loading,
               runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
         if run != nil { retryChange() }
-        else if consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
+        else if reload == nil, consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
     }
 
     private func retryChange() {
@@ -390,7 +400,7 @@ import CleanupCore
             statusText = cleanupText("backgroundReady")
             releaseBackground(cancel: false)
         } else if scan.stopped || scan.finished {
-            if eligibility() == nil { return }
+            guard eligibility() != nil, run === scan else { return }
             if !scan.historyCurrent {
                 retryChange()
             } else {

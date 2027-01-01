@@ -221,6 +221,67 @@ import XCTest
         }
     }
 
+    func testRapidPermissionRecoveryBypassesActivationCooldown() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        scanner.activated()
+        try await waitUntil("initial background read") { library.loads.count == 1 }
+        library.permission = .denied
+        scanner.activated()
+        library.loads[0].finish([], assets(for: library))
+        XCTAssertNil(scanner.run)
+        library.permission = .allowed
+        scanner.activated()
+        try await waitUntil("permission restored", timeout: .seconds(1)) { library.loads.count == 2 }
+        XCTAssertEqual(library.authorizations, 0)
+        XCTAssertTrue(library.analysisRequests.isEmpty)
+    }
+
+    func testLibrarySwitchDuringLoadDiscardsOldCallbackAndStartsFreshRead() async throws {
+        let library = Library()
+        library.analysisImage = try makeImage()
+        let scanner = try makeScanner(library)
+        scanner.start(after: .zero)
+        try await waitUntil("initial background read") { library.loads.count == 1 }
+        let old = assets(for: library)
+        library.identifier = "replacement-\(UUID())"
+        library.loads[0].finish([], old)
+        XCTAssertNil(scanner.run)
+        try await waitUntil("read replacement library without another notification", timeout: .seconds(1)) { library.loads.count == 2 }
+        library.loads[1].finish([], assets(for: library))
+        XCTAssertEqual(scanner.run?.namespace, "photos:" + library.identifier)
+        try await waitUntil("new snapshot published") { scanner.debugSnapshot }
+        XCTAssertEqual(library.analysisRequests, ["0"])
+    }
+
+    func testMissingLibraryIdentityRetriesWithoutReadingUnidentifiedAssets() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library, availabilityRetryDelay: .milliseconds(20), changeRecoveryDelay: .milliseconds(40))
+        let identifier = library.identifier
+        library.identifier = ""
+        scanner.start(after: .zero)
+        try await waitUntil("missing identity") { scanner.statusText == cleanupText("backgroundLibraryChanged") }
+        XCTAssertTrue(library.loads.isEmpty)
+        library.identifier = identifier
+        try await waitUntil("identifier becomes available", timeout: .seconds(1)) { library.loads.count == 1 }
+        XCTAssertNil(scanner.run)
+    }
+
+    func testContinuousNotificationsCannotPostponePendingRetryIndefinitely() async throws {
+        let library = Library()
+        let scanner = try makeScanner(library, debounce: .milliseconds(100))
+        scanner.start(after: .zero)
+        try await waitUntil("initial read") { library.loads.count == 1 }
+        library.loads[0].finish([], FakeAssets(count: 0))
+        let changed = try XCTUnwrap(library.changeHandler)
+        for _ in 0..<12 {
+            changed(nil)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(library.loads.count, 2, "Repeated notifications must share the scheduled retry")
+    }
+
     func testIndependentForegroundWaitsForCancelledBackgroundScanToDrain() async throws {
         let library = Library()
         library.holdFilename = true
@@ -553,8 +614,9 @@ import XCTest
     }
 
     private func makeScanner(_ library: Library,
-                             enabled: @escaping @MainActor () -> Bool = { true },
-                             providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
+                              enabled: @escaping @MainActor () -> Bool = { true },
+                              providerFactory: (@MainActor () -> SystemLibraryProviding)? = nil,
+                              debounce: Duration = .milliseconds(1),
                              availabilityRetryDelay: Duration = .seconds(1),
                              changeRecoveryDelay: Duration = .seconds(60),
                              onRoot: (URL) -> Void = { _ in }) throws -> CleanupBackgroundScanner {
@@ -565,7 +627,7 @@ import XCTest
                                  trash: { try FileManager.default.removeItem(at: $0) })
         let scanner = CleanupBackgroundScanner(provider: providerFactory == nil ? library : nil,
                                                providerFactory: providerFactory, index: index, enabled: enabled,
-                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: .milliseconds(1),
+                                               retention: { .sevenDays }, sort: { [sort] in sort }, debounce: debounce,
                                                availabilityRetryDelay: availabilityRetryDelay,
                                                changeRecoveryDelay: changeRecoveryDelay)
         addTeardownBlock {
@@ -609,10 +671,10 @@ import XCTest
         return (parent, window)
     }
 
-    private func waitUntil(_ description: String, file: StaticString = #filePath, line: UInt = #line,
+    private func waitUntil(_ description: String, timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line,
                            _ ready: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(10))
+        let deadline = clock.now.advanced(by: timeout)
         while !ready() {
             guard clock.now < deadline else {
                 XCTFail("Timed out waiting for \(description)", file: file, line: line)
