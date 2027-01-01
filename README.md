@@ -72,6 +72,8 @@ Under **Settings → General → Cleanup Index**, you can also allow Cleanup to 
 
 If Photos keeps changing while **All Photos** is open in Cleanup, the window waits one minute after three quick retries and tries again automatically. Choose **Rescan** to retry sooner. With background scanning off, rescan manually if prompted once syncing settles.
 
+With background scanning on, epicz checks for missed changes when your Mac wakes or the app becomes active. If a preview or original is unavailable locally, or the index cannot be saved, epicz retries after one minute and doubles the delay up to 32 minutes. Cleanup uses local resources only. It waits for Photos to download missing items and defers these retries during deletion checks.
+
 Album, search and folder scans take priority. After they finish, background scanning resumes for **All Photos** without changing the scope you’re reviewing. Turning off background scanning preserves the index. **Clear Cleanup Index** also switches background scanning off and keeps your review decisions.
 
 With full access to **All Photos**, epicz checks the saved pending list separately. Once the entire list is verified, you can confirm deletion while the scan continues. If grouping is incomplete, check that you have a copy you want to keep. Click **Unavailable** to see every pending photo whose preview or original couldn’t be read. Download the originals in Photos, then click **Retry** to check the pending list again. The main scan can stay paused.

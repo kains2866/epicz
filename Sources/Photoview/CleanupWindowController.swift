@@ -1139,7 +1139,7 @@ private final class CleanupPanel: NSWindow {
                 self.recoverLibrary(.historyExpired)
                 return
             }
-            if scan.finished { self.registeredScanner?.releaseWindowIndex(self) }
+            if scan.finished { self.registeredScanner?.reviewFinished(scan, owner: self) }
             if scan.finished || (batch && scan.enumerating && scan.completed >= CleanupScanSession.batchSize) { self.recoveryAttempts = 0 }
             if self.refreshingLibrary {
                 // A full walk may take minutes. Publish the new scope in batches
@@ -1874,17 +1874,28 @@ private final class CleanupPanel: NSWindow {
         if resume, run != nil { changeRetry = .interrupted }
     }
 
-    func revalidateCleanupLibrary() {
+    func revalidateCleanupLibrary(accessOnly: Bool) {
         guard managedScope, !detached, onClose != nil, let run, let provider = run.source.provider else { return }
-        guard provider.permission == .allowed, !provider.hasLimitedAccess else { invalidate(); return }
+        guard !lostLibraryAccess else { invalidate(); return }
+        guard !accessOnly else { return }
         guard provider.isAvailable else { interruptReview(cleanupText("backgroundLibraryChanged")); return }
-        guard run.source.namespace == run.namespace else { invalidate(); return }
         if changeRetry == .interrupted || changeRetry == .manual {
             recoveryAttempts = 0
             recoverLibrary(.historyExpired)
         } else if !run.stopped, !run.historyCurrent {
             libraryChanged()
         }
+    }
+
+    // An unchanged library needs no urgent invalidation. Defer this optional
+    // refresh while a comparison, pending check or confirmation is in progress.
+    func retryIncompleteReview() -> Bool {
+        guard managedScope, !detached, !stale, !refreshingLibrary, onClose != nil,
+              let run, !run.paused, !run.pendingReview.requiresRescan else { return true }
+        guard !checking, !mutation.isBusy, !run.pendingReview.isChecking, !deletionInProgress,
+              focused == nil || window?.isKeyWindow != true else { return false }
+        recoverLibrary(.historyExpired)
+        return true
     }
 
     private var lostLibraryAccess: Bool {
