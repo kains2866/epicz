@@ -109,15 +109,23 @@ final class CleanupHistoryTests: XCTestCase {
         XCTAssertEqual(history.scope, library.snapshot(sort)?.scope)
         let picks = try XCTUnwrap(LibraryFilteredAssets(base: all, filter: .init(picksOnly: true), state: .init()))
         XCTAssertNil(picks.cleanupHistory)
+        XCTAssertNil(picks.cleanupReloadScope)
         let album = await load("album")
         XCTAssertNil(album.cleanupHistory)
+        XCTAssertNil(album.cleanupReloadScope)
         library.status = .limited
         let limited = await load()
         XCTAssertNil(limited.cleanupHistory)
+        XCTAssertNil(limited.cleanupReloadScope)
         library.status = .authorized
         library.changeDuringFetch = true
         let raced = await load()
         XCTAssertNil(raced.cleanupHistory)
+        XCTAssertEqual(raced.cleanupReloadScope?.scope, history.scope)
+        XCTAssertEqual(raced.cleanupReloadScope?.libraryIdentifier, history.libraryIdentifier)
+        library.changeDuringFetch = false
+        let retried = await load()
+        XCTAssertTrue(retried.cleanupHistory?.isCurrent() == true, "A raced fetch must not poison the next All Photos load")
     }
 
     @MainActor func testChangesEndAtSnapshotEvenWhenMoreArrive() async throws {

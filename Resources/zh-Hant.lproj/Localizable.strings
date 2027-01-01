@@ -178,6 +178,7 @@ Return  重新命名目前圖片
 "cleanup.ui.restored" = "已從快照還原 %d 張";
 "cleanup.ui.analyzed" = "新分析 %d 張";
 "cleanup.ui.changing" = "圖庫仍在變更，請在同步結束後重新掃描。";
+"cleanup.ui.retryingChanges" = "圖庫仍在更新，稍後會自動重試。";
 "cleanup.ui.interrupted" = "圖庫已更新，繼續時將重新核對。";
 "cleanup.ui.queueChanged" = "待刪除照片有變動，請重新掃描後再確認刪除。";
 "cleanup.ui.remaining" = "還需比較 %d 組";

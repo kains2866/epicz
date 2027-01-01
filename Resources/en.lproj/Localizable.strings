@@ -190,6 +190,7 @@ Drop a folder or image to open";
 "cleanup.ui.restored" = "%d restored from snapshot";
 "cleanup.ui.analyzed" = "%d newly analyzed";
 "cleanup.ui.changing" = "Library keeps changing. Rescan when syncing finishes.";
+"cleanup.ui.retryingChanges" = "The library is still updating. Cleanup will retry automatically.";
 "cleanup.ui.interrupted" = "Library updated. Resume to recheck.";
 "cleanup.ui.queueChanged" = "Pending photos changed. Rescan before deleting.";
 "cleanup.ui.remaining" = "Groups to review · %d";

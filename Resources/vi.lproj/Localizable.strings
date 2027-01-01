@@ -178,6 +178,7 @@ Kéo thư mục hoặc ảnh vào để mở";
 "cleanup.ui.restored" = "Đã khôi phục %d ảnh từ lần quét trước";
 "cleanup.ui.analyzed" = "Đã phân tích mới %d ảnh";
 "cleanup.ui.changing" = "Thư viện vẫn đang thay đổi. Hãy quét lại sau khi đồng bộ xong.";
+"cleanup.ui.retryingChanges" = "Thư viện vẫn đang cập nhật. Hệ thống sẽ tự động thử lại sau ít phút.";
 "cleanup.ui.interrupted" = "Thư viện đã cập nhật. Sẽ kiểm tra lại khi tiếp tục.";
 "cleanup.ui.queueChanged" = "Ảnh chờ xóa đã thay đổi. Hãy quét lại trước khi xóa.";
 "cleanup.ui.remaining" = "Cần xem lại %d nhóm";

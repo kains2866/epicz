@@ -178,6 +178,7 @@ Return  表示中の画像を名称変更
 "cleanup.ui.restored" = "スナップショットから %d 枚を復元";
 "cleanup.ui.analyzed" = "%d 枚を新規解析";
 "cleanup.ui.changing" = "ライブラリの同期が終わってから再スキャンしてください。";
+"cleanup.ui.retryingChanges" = "ライブラリを更新中です。しばらくしてから自動的に再試行します。";
 "cleanup.ui.interrupted" = "ライブラリが更新されました。再開時に確認します。";
 "cleanup.ui.queueChanged" = "削除予定の写真が変更されました。削除前に再スキャンしてください。";
 "cleanup.ui.remaining" = "残り %d 組";

@@ -190,6 +190,7 @@ Esc  先关掉右上角的照片信息
 "cleanup.ui.restored" = "已从快照恢复 %d 张";
 "cleanup.ui.analyzed" = "新分析 %d 张";
 "cleanup.ui.changing" = "图库仍在变化，请在同步结束后重新扫描。";
+"cleanup.ui.retryingChanges" = "图库仍在更新，稍后会自动重试。";
 "cleanup.ui.interrupted" = "图库已更新，继续时将重新核对。";
 "cleanup.ui.queueChanged" = "待删除照片有变动，请重新扫描后再确认删除。";
 "cleanup.ui.remaining" = "还需对比 %d 组";

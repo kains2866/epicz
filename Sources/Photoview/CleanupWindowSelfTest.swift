@@ -908,6 +908,43 @@ import PhotoKitProtocolCore
         }
         check(retrying.stale && retrying.notice.stringValue == cleanupText("changing"), "retry limit leaves a manual recovery path")
         retrying.finish(nil)
+        do {
+            let syncing = SearchFakeLibrary()
+            syncing.cleanupNamespace = "fixture"
+            syncing.analysisResult = image
+            let index = CleanupIndex(root: fixtures.appendingPathComponent("sync-retry-index"), retention: .forever)
+            let scanner = CleanupBackgroundScanner(provider: syncing, index: index, enabled: { true },
+                retention: { .forever }, sort: { LibrarySortOrder() }, debounce: .seconds(30))
+            scanner.start(after: .seconds(30))
+            let waiting = CleanupWindowController(parent: parent, source: .photos(syncing, expired, "All", nil, false)) { _ in }
+            waiting.backgroundScanner = scanner
+            waiting.present()
+            for attempt in 1...3 {
+                await waitForChange { syncing.loads.count == attempt }
+                syncing.loads.last?.finish([], expired)
+            }
+            check(waiting.stale && waiting.refreshingLibrary && !waiting.canDelete &&
+                  waiting.notice.stringValue == cleanupText("retryingChanges"), "an expired opening snapshot schedules automatic recovery")
+            if let panel = waiting.window, let content = panel.contentView {
+                for (theme, width) in [(NSAppearance.Name.aqua, 1120), (.darkAqua, 640)] {
+                    panel.appearance = NSAppearance(named: theme)
+                    panel.setContentSize(NSSize(width: width, height: 520))
+                    content.layoutSubtreeIfNeeded()
+                    panel.displayIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(150))
+                    capturePanel(panel, "automatic-retry-\(width)")
+                }
+                let rescan = descendants(content).compactMap { $0 as? NSButton }.first { $0.title == cleanupText("retry") }
+                check(rescan?.isEnabled == true, "manual rescan stays available during automatic retry delay")
+                rescan?.performClick(nil)
+                check(syncing.loads.count == 4, "manual rescan bypasses the delay")
+                syncing.loads.last?.finish([], liveAssets(1, 2, ["0"]))
+                await waitForChange { waiting.run?.finished == true }
+                check(!waiting.stale && waiting.run?.snapshotPersisted == true, "manual rescan restores a current window")
+            }
+            waiting.finish(nil)
+            _ = scanner.finishBeforeTermination {}
+        }
         let stopSource = SearchFakeLibrary()
         stopSource.cleanupNamespace = "fixture"
         let stopped = CleanupWindowController(parent: parent, source: .photos(stopSource, liveAssets(1, 1, []), "All", nil, false)) { _ in }

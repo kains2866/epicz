@@ -26,6 +26,7 @@ import CleanupCore
         let managed: Bool
         let revision: UUID
         var run: CleanupRun?
+        var releasedIndex = false
 
         init(_ owner: CleanupWindowController, library: String?, sort: LibrarySortOrder, managed: Bool, revision: UUID) {
             self.owner = owner
@@ -48,6 +49,7 @@ import CleanupCore
     private let sort: @MainActor () -> LibrarySortOrder
     private let debounce: Duration
     private var windows = [ObjectIdentifier: WindowSession]()
+    private var canScanInBackground: Bool { windows.values.allSatisfy(\.releasedIndex) }
     private var suspended = [SuspendedReview]()
     private var observers = [NSObjectProtocol]()
     private var observingLibrary = false
@@ -121,6 +123,12 @@ import CleanupCore
 
     var requiresExclusiveIndex: Bool { isStarted && enabled() && retention() != .disabled }
     func canMaintainSnapshot(for sort: LibrarySortOrder) -> Bool { !requiresExclusiveIndex || self.sort() == sort }
+
+    func changeRetryDelay(for owner: CleanupWindowController) -> Duration? {
+        guard requiresExclusiveIndex, !terminating, !changingIndex,
+              windows[ObjectIdentifier(owner)]?.owner === owner else { return nil }
+        return changeRecoveryDelay
+    }
 
     func start(after delay: Duration = .seconds(2)) {
         guard !isStarted else { return }
@@ -206,7 +214,7 @@ import CleanupCore
             stopAvailabilityObservation()
             snapshot = nil
             statusText = nil
-            if observingLibrary, windows.isEmpty { provider.stop(); observingLibrary = false }
+            if observingLibrary, canScanInBackground { provider.stop(); observingLibrary = false }
             return nil
         }
         guard provider.isAvailable else {
@@ -266,23 +274,26 @@ import CleanupCore
         }
     }
 
+    private func observeLibraryIfNeeded() {
+        guard !observingLibrary else { return }
+        observingLibrary = true
+        provider.observe { [weak self] _ in self?.libraryChanged() }
+    }
+
     private func startIfEligible() async {
-        guard let library = eligibility(), windows.isEmpty, !loading, run == nil else { return }
+        guard let library = eligibility(), canScanInBackground, !loading, run == nil else { return }
         observeAvailabilityIfNeeded()
+        observeLibraryIfNeeded()
         let order = sort()
         if let snapshot, snapshot.sort == order, snapshot.revision == CleanupStorage.indexRevision,
            snapshot.history.isCurrent() {
             statusText = cleanupText("backgroundReady")
             return
         }
-        if !observingLibrary {
-            observingLibrary = true
-            provider.observe { [weak self] _ in self?.libraryChanged() }
-        }
         discardSuspended()
         let token = generation
         await draining?.value
-        guard token == generation, !Task.isCancelled, windows.isEmpty, !loading, run == nil,
+        guard token == generation, !Task.isCancelled, canScanInBackground, !loading, run == nil,
               eligibility() == library, sort() == order else { return }
         changeRecovery?.cancel()
         changeRecovery = nil
@@ -291,7 +302,7 @@ import CleanupCore
         provider.load(albumID: nil, sort: order) { [weak self] _, assets in
             guard let self, token == self.generation else { return }
             self.loading = false
-            guard self.eligibility() == library, self.windows.isEmpty else { return }
+            guard self.eligibility() == library, self.canScanInBackground else { return }
             guard let history = assets.cleanupHistory, history.libraryIdentifier == library,
                   !history.token.isEmpty, history.isCurrent() else {
                 self.retryChange()
@@ -310,7 +321,17 @@ import CleanupCore
     private static let maxConsecutiveChanges = 5
 
     private func libraryChanged() {
-        guard eligibility() != nil, windows.isEmpty, !loading,
+        guard eligibility() != nil else { return }
+        // The parent viewer can filter out changes outside its album while
+        // Cleanup owns All Photos. Forward only a newly expired window scan.
+        if !canScanInBackground {
+            for session in windows.values where session.managed {
+                guard let scan = session.run, !scan.stopped, !scan.historyCurrent else { continue }
+                session.owner?.libraryChanged()
+            }
+            return
+        }
+        guard !loading,
               runHistory?.isCurrent() != true, snapshot?.history.isCurrent() != true else { return }
         if run != nil { retryChange() }
         else if consecutiveChanges < Self.maxConsecutiveChanges { schedule(after: debounce) }
@@ -336,13 +357,16 @@ import CleanupCore
             do { try await Task.sleep(for: self?.changeRecoveryDelay ?? .seconds(60)) } catch { return }
             guard let self, !Task.isCancelled else { return }
             self.changeRecovery = nil
-            guard self.isStarted, !self.terminating, !self.changingIndex, self.windows.isEmpty else { return }
+            guard self.isStarted, !self.terminating, !self.changingIndex, self.canScanInBackground else { return }
             self.consecutiveChanges = 0
             if self.run == nil, !self.loading, self.reload == nil { self.schedule(after: .zero) }
         }
     }
 
     private func follow(_ scan: CleanupRun, history: CleanupHistory, sort: LibrarySortOrder) {
+        // A window may hand back a completed scan before the deferred app startup runs.
+        observeAvailabilityIfNeeded()
+        observeLibraryIfNeeded()
         run = scan
         runHistory = history
         runSort = sort
@@ -416,6 +440,7 @@ import CleanupCore
         stopBackground()
         if requiresExclusiveIndex { discardSuspended() }
         if managed {
+            observeLibraryIfNeeded()
             consecutiveChanges = 0
             if statusText == cleanupText("backgroundHistoryUnavailable") ||
                statusText == cleanupText("backgroundLibraryChanged") {
@@ -431,6 +456,20 @@ import CleanupCore
 
     func attachWindowRun(_ scan: CleanupRun, owner: CleanupWindowController) {
         windows[ObjectIdentifier(owner)]?.run = scan
+    }
+
+    // A finished folder, album or search review can keep displaying its own
+    // results without holding the index. A rescan reserves it again in openWindow.
+    func releaseIndependentIndex(_ scan: CleanupRun, owner: CleanupWindowController) {
+        guard let session = windows[ObjectIdentifier(owner)], !session.managed,
+              session.run === scan, scan.finished || scan.stopped else { return }
+        session.run = nil
+        session.releasedIndex = true
+        // A completed scan has already ended its ticket. Keep its update callback
+        // for pending review checks. Cancelled scans may still be writing.
+        if !scan.finished { queueDrain(scan, cancel: false) }
+        if scan.isFullVerification { snapshot = nil }
+        if canScanInBackground && requiresExclusiveIndex { schedule(after: debounce) }
     }
 
     func drainWindowRun(_ owner: CleanupWindowController) async {
@@ -455,7 +494,7 @@ import CleanupCore
         } else if let scan = session.run {
             queueDrain(scan, cancel: true)
         }
-        if windows.isEmpty {
+        if canScanInBackground, run == nil, !loading {
             consecutiveChanges = 0
             schedule(after: debounce)
         }

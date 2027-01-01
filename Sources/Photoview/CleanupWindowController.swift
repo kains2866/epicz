@@ -43,6 +43,8 @@ private final class CleanupPanel: NSWindow {
     private var resumedCounts = (completed: 0, reused: 0, analyzed: 0, restored: 0)
     private var reloadTask: Task<Void, Never>?
     private var recoveryAttempts = 0
+    private enum ChangeRetry { case none, scheduled, manual }
+    private var changeRetry = ChangeRetry.none
     private var pausedForChange = false
     private var deferredLibraryChange = false
     private var deletionFailure: String?
@@ -768,6 +770,7 @@ private final class CleanupPanel: NSWindow {
     private func stopLoader() {
         reloadTask?.cancel()
         reloadTask = nil
+        changeRetry = .none
         loader?.stop()
         loader = nil
     }
@@ -781,7 +784,16 @@ private final class CleanupPanel: NSWindow {
 
     /// A Photos notification invalidates the displayed generation immediately.
     /// Only a fresh, unfiltered snapshot can reconnect the same comparison.
-    func libraryChanged() { recoverLibrary(.notification) }
+    func libraryChanged() {
+        // During startup or a manual reload there is no run to invalidate yet.
+        // Let the reservation finish and check the change before publishing any rows.
+        if run == nil, !stale, !detached, onClose != nil, !full,
+           let provider = initial.provider, provider.permission == .allowed, !provider.hasLimitedAccess {
+            deferredLibraryChange = true
+            return
+        }
+        recoverLibrary(.notification)
+    }
 
     private enum ChangeReason: String {
         case notification, historyExpired, deletion, deferred
@@ -802,17 +814,22 @@ private final class CleanupPanel: NSWindow {
         recoverLibrary(deleted ? .deletion : .deferred)
     }
 
+    private func waitForManualRescan() {
+        invalidate(message: cleanupText("changing"))
+        changeRetry = .manual
+    }
+
     private func recoverLibrary(_ reason: ChangeReason) {
         comparison.invalidatePreviews()
         undoDestinations.removeAll()
         guard !detached, let scan = run, !full,
               case let .photos(provider, assets, title, nil, false) = scan.source,
-              let history = assets.cleanupHistory, provider.permission == .allowed,
-              !history.libraryIdentifier.isEmpty, !history.token.isEmpty,
+              let history = assets.cleanupReloadScope, provider.permission == .allowed,
+              !history.libraryIdentifier.isEmpty,
               history.scope == "all" || history.scope.hasPrefix("all:"),
               !provider.hasLimitedAccess, let namespace = scan.namespace, namespace == scan.source.namespace,
               namespace == "photos:" + history.libraryIdentifier, !scan.pendingReview.requiresRescan,
-              (!scan.stopped && !stale) || refreshingLibrary || reason != .notification || deferredLibraryChange else {
+              (!scan.stopped && !stale) || refreshingLibrary || reason != .notification || deferredLibraryChange || changeRetry == .manual else {
             invalidate()
             return
         }
@@ -831,8 +848,18 @@ private final class CleanupPanel: NSWindow {
         // Coalesce bursts before fetching. A later notification after loading
         // starts invalidates that fetch and must acquire a fresh generation.
         if reloadTask != nil { return }
-        guard recoveryAttempts < 3 else { invalidate(message: cleanupText("changing")); return }
-        recoveryAttempts += 1
+        // The window owns the only scanner. After a burst, keep one delayed
+        // retry even if Photos never sends another notification when it settles.
+        let cooldown = recoveryAttempts >= 3
+        let delay: Duration
+        if cooldown {
+            guard let retry = registeredScanner?.changeRetryDelay(for: self) else {
+                waitForManualRescan(); return
+            }
+            delay = retry
+        } else {
+            delay = .milliseconds(250)
+        }
         scan.logProgress(reason.rawValue)
         if let focused, comparisonBeforeSync == nil {
             comparisonBeforeSync = focused.ids.compactMap { scan.photoForReview($0)?.key }
@@ -843,15 +870,30 @@ private final class CleanupPanel: NSWindow {
         stopLoader()
         stale = true
         refreshingLibrary = true
+        changeRetry = cooldown ? .scheduled : .none
         clearFeedback()
-        notice.stringValue = libraryNotice(cleanupText("syncing"))
+        notice.stringValue = libraryNotice(cleanupText(cooldown ? "retryingChanges" : "syncing"))
         if showsBackgroundProgress { status.stringValue = cleanupText("backgroundSyncing") }
         controls()
         let token = generation
         reloadTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             guard let self, self.generation == token, !Task.isCancelled else { return }
             self.reloadTask = nil
+            guard provider.permission == .allowed, !provider.hasLimitedAccess,
+                  provider.cleanupNamespace.map({ "photos:" + $0 }) == namespace else {
+                self.invalidate(); return
+            }
+            if cooldown {
+                guard self.registeredScanner?.changeRetryDelay(for: self) != nil else {
+                    self.waitForManualRescan(); return
+                }
+                self.changeRetry = .none
+                self.recoveryAttempts = 0
+                self.notice.stringValue = self.libraryNotice(cleanupText("syncing"))
+                self.controls()
+            }
+            self.recoveryAttempts += 1
             self.loader = (provider as? SystemPhotoLibrarySource)?.cleanupLoader()
             let reader = self.loader ?? provider
             reader.load(albumID: nil, sort: self.librarySort) { [weak self] _, fresh in
@@ -949,6 +991,16 @@ private final class CleanupPanel: NSWindow {
     }
 
     @objc private func backgroundSettingsChanged(_ notification: Notification) {
+        if changeRetry == .scheduled, registeredScanner?.changeRetryDelay(for: self) == nil {
+            waitForManualRescan()
+            return
+        }
+        if changeRetry == .manual, notification.name == CleanupStorage.backgroundScanDidChange,
+           registeredScanner?.changeRetryDelay(for: self) != nil {
+            recoveryAttempts = 0
+            recoverLibrary(.historyExpired)
+            return
+        }
         guard managedScope, !detached, onClose != nil else { return }
         if let run { updateProgress(run) }
         else if stale && !showsBackgroundProgress { status.stringValue = ""; controls() }
@@ -1046,6 +1098,16 @@ private final class CleanupPanel: NSWindow {
         run = scan
         scan.setBackground(false)
         registeredScanner?.attachWindowRun(scan, owner: self)
+        if deferredLibraryChange {
+            deferredLibraryChange = false
+            recoverLibrary(.deferred)
+            return
+        }
+        if !full, case let .photos(_, assets, _, nil, false) = scan.source,
+           assets.cleanupHistory == nil, assets.cleanupReloadScope != nil {
+            recoverLibrary(.historyExpired)
+            return
+        }
         scan.update = { [weak self, weak scan] batch in
             guard let self, let scan, self.run === scan, !self.detached, self.onClose != nil else { return }
             if scan.pendingReview.requiresRescan {
@@ -1060,6 +1122,7 @@ private final class CleanupPanel: NSWindow {
                 self.recoverLibrary(.historyExpired)
                 return
             }
+            if scan.finished { self.registeredScanner?.releaseIndependentIndex(scan, owner: self) }
             if scan.finished || (batch && scan.enumerating && scan.completed >= CleanupScanSession.batchSize) { self.recoveryAttempts = 0 }
             if self.refreshingLibrary {
                 // A full walk may take minutes. Publish the new scope in batches
@@ -1686,7 +1749,7 @@ private final class CleanupPanel: NSWindow {
         pause.title = cleanupText(verifying ? "cancelVerification" : pausedForChange ? "resume" : isScanFinished || stale ? "retry" : run?.paused == true ? "resume" : "pause")
         pause.setAccessibilityLabel(pause.title)
         pause.toolTip = pause.title
-        pause.isEnabled = verifying ? verificationTask?.isCancelled == false : idle && (run != nil || stale)
+        pause.isEnabled = verifying ? verificationTask?.isCancelled == false : changeRetry == .scheduled || (idle && (run != nil || stale))
     }
 
     func controls() {
@@ -1797,6 +1860,9 @@ private final class CleanupPanel: NSWindow {
         stopLoader()
         run?.logProgress("invalidated")
         run?.cancel(); stale = true
+        if let run, !pausedForChange, !deferredLibraryChange {
+            registeredScanner?.releaseIndependentIndex(run, owner: self)
+        }
         var explanation = message ?? cleanupText("changed")
         if pausedForChange { explanation = cleanupText("paused") + " · " + cleanupText("interrupted") }
         if let run, run.source.provider != nil,
